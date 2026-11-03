@@ -2,7 +2,7 @@
 <html lang="tr">
 <head>
   <meta charset="UTF-8">
-  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src https://fonts.gstatic.com; img-src 'self' data:; media-src 'self'; script-src 'self'; connect-src 'self'">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; media-src 'self'; script-src 'self'; connect-src 'self'">
   <title>MediaPull</title>
   <link rel="icon" type="image/x-icon" href="../../assets/icons/icon.ico">
   <link rel="icon" type="image/png" href="../../assets/icons/icon.png">
@@ -24,7 +24,7 @@
       </button>
       <button type="button" class="win-btn" id="btnWinMax" title="Büyüt" aria-label="Büyüt">
         <svg id="iconMaximize" viewBox="0 0 10 10"><rect x="0.5" y="0.5" width="9" height="9" fill="none" stroke="currentColor" stroke-width="1"/></svg>
-        <svg id="iconRestore" viewBox="0 0 10 10" style="display:none"><rect x="2.5" y="0.5" width="7" height="7" fill="none" stroke="currentColor" stroke-width="1"/><rect x="0.5" y="2.5" width="7" height="7" fill="rgba(6,6,8,0.97)" stroke="currentColor" stroke-width="1"/></svg>
+        <svg id="iconRestore" viewBox="0 0 10 10" style="display:none"><rect x="2.5" y="0.5" width="7" height="7" fill="none" stroke="currentColor" stroke-width="1"/><rect x="0.5" y="2.5" width="7" height="7" fill="#0e0f12" stroke="currentColor" stroke-width="1"/></svg>
       </button>
       <button type="button" class="win-btn close" id="btnWinClose" title="Kapat" aria-label="Kapat">
         <svg viewBox="0 0 10 10"><path d="M1 1 L9 9 M9 1 L1 9" stroke="currentColor" stroke-width="1.1" fill="none"/></svg>
@@ -87,7 +87,7 @@
     <!-- Main Content Area -->
     <main class="main-content">
       <!-- Top Action Bar -->
-      <section class="action-bar glass">
+      <section class="action-bar">
         <div class="action-bar-url">
           <input type="url" id="mediaUrl" placeholder="YouTube veya X / Twitter bağlantısını yapıştır" autocomplete="off" spellcheck="false">
           <button type="button" class="btn btn-ghost" id="btnPaste">Yapıştır</button>
@@ -273,7 +273,7 @@
 
   <!-- License Modal -->
   <div class="license-overlay" id="licenseOverlay" hidden>
-    <div class="license-modal glass" role="dialog" aria-labelledby="licenseTitle">
+    <div class="license-modal" role="dialog" aria-labelledby="licenseTitle">
       <button type="button" class="modal-close" id="btnLicenseClose" aria-label="Kapat">×</button>
       <h3 id="licenseTitle">VDS HWID Lisans</h3>
       <p class="hint license-free-only">Lisans sunucusundan aldığın anahtarı yapıştır. Bu cihaz otomatik bağlanır (2 cihaz hakkı).</p>
@@ -295,7 +295,7 @@
     </div>
   </div>
 
-  <div class="toast glass" id="toast" role="status"></div>
+  <div class="toast" id="toast" role="status"></div>
 
   <script src="format-state.js"></script>
   <script src="app.js"></script>
