@@ -7,6 +7,7 @@
   "scripts": {
     "clean": "node scripts/clean-dist.js",
     "build": "node scripts/build-icon.js && npm run clean && node scripts/electron-build-win.js",
+    "release": "node scripts/build-icon.js && npm run clean && node scripts/electron-build-win.js --publish",
     "icon:build": "node scripts/build-icon.js",
     "start": "node scripts/patch-icon.js && electron .",
     "dev": "node scripts/patch-icon.js && cross-env MEDIAPULL_DEV=1 electron .",
@@ -28,6 +29,11 @@
       "icon": "assets/icons/icon.ico",
       "signAndEditExecutable": false,
       "verifyUpdateCodeSignature": false
+    },
+    "publish": {
+      "provider": "github",
+      "owner": "earslaner2001",
+      "repo": "MediaPull"
     },
     "nsis": {
       "oneClick": false,
@@ -53,6 +59,7 @@
   "dependencies": {
     "adm-zip": "^0.5.16",
     "axios": "^1.9.0",
+    "electron-updater": "^6.8.11",
     "progress": "^2.0.3"
   }
 }

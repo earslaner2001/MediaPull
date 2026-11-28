@@ -1,5 +1,8 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
+const vm = require('node:vm');
 const F = require('./format-state');
 
 test('default state resolves to free 1080p H.264', () => {
@@ -64,13 +67,60 @@ test('MP3 card always selects MP3 even if WAV was leftover', () => {
   assert.equal(F.isCardActive(mp3, 'wav'), false);
 });
 
-test('URL detectors accept YouTube and X only', () => {
+test('URL detectors accept YouTube, X, and TikTok video links', () => {
+  const standard = 'https://www.tiktok.com/@leenabhushan/video/6748451240264420610';
+  const shortLink = 'https://vm.tiktok.com/ZTR45GpSF/';
+  const vtLink = 'https://vt.tiktok.com/ZSe4FqkKd';
+
   assert.equal(F.isYoutubeUrl('https://www.youtube.com/watch?v=abc'), true);
   assert.equal(F.isYoutubeUrl('https://youtu.be/abc'), true);
   assert.equal(F.isTwitterOrXUrl('https://x.com/i/status/1'), true);
   assert.equal(F.isSupportedUrl('https://example.com/video'), false);
   assert.equal(F.detectPlatform('https://music.youtube.com/watch?v=1'), 'youtube');
   assert.equal(F.detectPlatform('https://twitter.com/a/status/1'), 'x');
+
+  assert.equal(F.TIKTOK_URL_RULES.standard.test(standard), true);
+  assert.equal(F.TIKTOK_URL_RULES.short.test(shortLink), true);
+  assert.equal(F.TIKTOK_URL_RULES.short.test(vtLink), true);
+  assert.equal(F.isTikTokUrl(standard), true);
+  assert.equal(F.isTikTokUrl('https://tiktok.com/@user.name/video/7107337212743830830?lang=en'), true);
+  assert.equal(F.isTikTokUrl('https://m.tiktok.com/@user/video/1/'), true);
+  assert.equal(F.isTikTokUrl(shortLink), true);
+  assert.equal(F.isTikTokUrl(vtLink), true);
+  assert.equal(F.isTikTokUrl('https://www.tiktok.com/t/ZTRC5xgJp'), true);
+  assert.equal(F.isSupportedUrl(standard), true);
+  assert.equal(F.isSupportedUrl(shortLink), true);
+  assert.equal(F.detectPlatform(shortLink), 'tiktok');
+  assert.equal(F.detectPlatform(standard), 'tiktok');
+  assert.equal(F.isTikTokUrl('https://www.tiktok.com/@user'), false);
+  assert.equal(F.isTikTokUrl('https://vm.tiktok.com/'), false);
+  assert.equal(F.isTikTokUrl('https://www.tiktok.com/@user/photo/123'), false);
+  assert.equal(F.isTikTokUrl('https://vm.tiktok.com.evil.com/abc'), false);
+  assert.equal(F.isYoutubeUrl(standard), false);
+});
+
+test('preload URL gate matches the renderer for TikTok, YouTube, and X', () => {
+  const source = fs.readFileSync(path.join(__dirname, '..', 'preload', 'index.js'), 'utf8');
+  const match = source.match(/function isSupportedMediaUrl\(raw\) \{[\s\S]*?\n\}/);
+  assert.ok(match, 'preload isSupportedMediaUrl was not found');
+  const gate = vm.runInThisContext(`${match[0]}\nisSupportedMediaUrl`);
+  const samples = [
+    'https://www.youtube.com/watch?v=abc',
+    'https://youtu.be/abc',
+    'https://music.youtube.com/watch?v=1',
+    'https://x.com/i/status/1',
+    'https://twitter.com/a/status/1',
+    'https://www.tiktok.com/@leenabhushan/video/6748451240264420610',
+    'https://vm.tiktok.com/ZTR45GpSF/',
+    'https://vt.tiktok.com/ZSe4FqkKd',
+    'https://www.tiktok.com/t/ZTRC5xgJp',
+    'https://www.tiktok.com/@user',
+    'https://vm.tiktok.com/',
+    'https://example.com/video'
+  ];
+  for (const url of samples) {
+    assert.equal(gate(url), F.isSupportedUrl(url), url);
+  }
 });
 
 test('progress payload normalizes number and object forms', () => {

@@ -20,6 +20,13 @@ if (fs.existsSync(buildOutputConfig)) {
 }
 
 const args = ['electron-builder', '--win', `--config.directories.output=${outputDir}`];
+const publish = process.argv.includes('--publish');
+if (publish) {
+  args.push('--publish', 'always');
+  if (!process.env.GH_TOKEN && !process.env.GITHUB_TOKEN) {
+    console.warn('GH_TOKEN yok. Yayinlama GitHub token olmadan basarisiz olur.');
+  }
+}
 
 try {
   execSync(`npx ${args.map((a) => `"${a}"`).join(' ')}`, {
@@ -39,3 +46,7 @@ if (cfg?.reason === 'locked-dist') {
   console.log(`Kurulum dosyasi: ${path.join(root, outputDir)}`);
   console.log('Eski kilitli dist\\ klasorunu daha sonra silebilirsiniz.');
 }
+
+console.log('');
+console.log('Acilista guncelleme icin GitHub release\'e kurulum .exe, latest.yml ve .blockmap dosyalarini koy.');
+console.log('npm run release  bunlari GH_TOKEN ile kendisi yukler.');

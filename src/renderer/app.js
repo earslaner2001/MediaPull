@@ -267,8 +267,13 @@
       els.platformChip.textContent = '';
       return;
     }
+    const labels = {
+      x: 'X / TWITTER',
+      youtube: 'YOUTUBE',
+      tiktok: 'TIKTOK'
+    };
     els.platformChip.classList.add('is-on');
-    els.platformChip.textContent = platform === 'x' ? 'X / TWITTER' : 'YOUTUBE';
+    els.platformChip.textContent = labels[platform] || '';
   }
 
   async function pasteUrl() {
@@ -283,7 +288,7 @@
       const found = (text.match(/https?:\/\/[^\s<>"']+/gi) || []).find((u) => F.isSupportedUrl(u));
       const value = found || text;
       if (!value) {
-        setStatus('Pano boş. Önce bir YouTube veya X bağlantısı kopyala.', 'error');
+        setStatus('Pano boş. Önce bir YouTube, X / Twitter veya TikTok bağlantısı kopyala.', 'error');
         return;
       }
       els.url.value = value;
@@ -305,7 +310,7 @@
       return;
     }
     if (!F.isSupportedUrl(url)) {
-      setStatus('Geçerli bir YouTube veya X / Twitter bağlantısı gir.', 'error');
+      setStatus('Geçerli bir YouTube, X / Twitter veya TikTok bağlantısı gir.', 'error');
       logLine('Geçersiz bağlantı.', 'err');
       return;
     }
@@ -533,14 +538,16 @@
     api?.onDownloadProgress?.(applyProgress);
     api?.onDownloadLog?.((line) => {
       const text = String(line || '').replace(/\[info\]\s*/gi, '').trim();
-      if (!text || /^\[(debug|youtube|twitter|x|generic)\]/i.test(text)) return;
+      if (!text || /^\[(debug|youtube|twitter|x|tiktok|vm\.tiktok|generic)\]/i.test(text)) return;
       logLine(text, 'dim');
     });
     api?.onDownloadPhase?.((phase) => {
       setPhase(phase);
       logLine(PHASE_LABELS[phase] || phase, 'info');
       if (phase === 'converting') {
-        setStatus('Adobe uyumlu H.264 kodlanıyor. GPU varsa bu adım çok daha kısa sürer.');
+        setStatus(F.isTikTokUrl(els.url.value)
+          ? 'Premiere / After Effects uyumu için video yeniden kodlanıyor.'
+          : 'Adobe uyumlu H.264 kodlanıyor. GPU varsa bu adım çok daha kısa sürer.');
         setMetric(els.speed, null);
         setMetric(els.eta, null);
         setBar(100);
@@ -630,6 +637,16 @@
   bindIpc();
   bindUi();
   switchView('downloads');
+
+  if (api?.getAppVersion) {
+    api.getAppVersion().then((version) => {
+      const label = version ? `v${version}` : '';
+      const side = document.getElementById('appVersionSide');
+      const about = document.getElementById('appVersion');
+      if (label && side) side.textContent = label;
+      if (version && about) about.textContent = version;
+    }).catch(() => {});
+  }
 
   if (api?.licenseCheck) {
     api.licenseCheck().then(applyLicenseUI).catch(() => {});

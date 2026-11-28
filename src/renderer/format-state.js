@@ -49,6 +49,22 @@
     'youtu.be'
   ]);
 
+  // Standard watch URL: https://www.tiktok.com/@user/video/123
+  const TIKTOK_STANDARD_URL =
+    /^https?:\/\/(?:(?:www|m)\.)?tiktok\.com\/@[^/?#\s]+\/video\/\d+\/?(?:[?#][^\s]*)?$/i;
+  // Short share: https://vm.tiktok.com/ZTR45GpSF/ and https://vt.tiktok.com/ZSe4FqkKd
+  const TIKTOK_SHORT_URL =
+    /^https?:\/\/(?:vm|vt)\.tiktok\.com\/[A-Za-z0-9_-]+\/?(?:[?#][^\s]*)?$/i;
+  // Web share: https://www.tiktok.com/t/ZTRC5xgJp
+  const TIKTOK_WEB_SHORT_URL =
+    /^https?:\/\/(?:(?:www|m)\.)?tiktok\.com\/t\/[A-Za-z0-9_-]+\/?(?:[?#][^\s]*)?$/i;
+
+  const TIKTOK_URL_RULES = Object.freeze({
+    standard: TIKTOK_STANDARD_URL,
+    short: TIKTOK_SHORT_URL,
+    webShort: TIKTOK_WEB_SHORT_URL
+  });
+
   function createFormatState(initial) {
     return {
       kind: initial?.kind || KIND.MP4,
@@ -154,11 +170,19 @@
     return YOUTUBE_HOSTS.has(host) || host.endsWith('.youtube.com');
   }
 
+  function isTikTokUrl(raw) {
+    const value = String(raw || '').trim();
+    return TIKTOK_STANDARD_URL.test(value) ||
+      TIKTOK_SHORT_URL.test(value) ||
+      TIKTOK_WEB_SHORT_URL.test(value);
+  }
+
   function isSupportedUrl(raw) {
-    return isTwitterOrXUrl(raw) || isYoutubeUrl(raw);
+    return isTwitterOrXUrl(raw) || isYoutubeUrl(raw) || isTikTokUrl(raw);
   }
 
   function detectPlatform(raw) {
+    if (isTikTokUrl(raw)) return 'tiktok';
     if (isTwitterOrXUrl(raw)) return 'x';
     if (isYoutubeUrl(raw)) return 'youtube';
     return '';
@@ -200,8 +224,10 @@
     resolveFormat,
     isCardActive,
     isCardLocked,
+    TIKTOK_URL_RULES,
     isTwitterOrXUrl,
     isYoutubeUrl,
+    isTikTokUrl,
     isSupportedUrl,
     detectPlatform,
     normalizeProgress,

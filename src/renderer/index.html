@@ -40,7 +40,7 @@
         <img src="../../assets/icons/icon.png" alt="MediaPull" class="sidebar-logo">
         <div class="sidebar-brand-text">
           <strong>MediaPull</strong>
-          <small>v2.4.1</small>
+          <small id="appVersionSide">v2.4.1</small>
         </div>
       </div>
       
@@ -89,7 +89,7 @@
       <!-- Top Action Bar -->
       <section class="action-bar">
         <div class="action-bar-url">
-          <input type="url" id="mediaUrl" placeholder="YouTube veya X / Twitter bağlantısını yapıştır" autocomplete="off" spellcheck="false">
+          <input type="url" id="mediaUrl" placeholder="YouTube, X / Twitter veya TikTok bağlantısını yapıştır..." autocomplete="off" spellcheck="false">
           <button type="button" class="btn btn-ghost" id="btnPaste">Yapıştır</button>
         </div>
         
@@ -260,7 +260,11 @@
           <h3 class="settings-heading">Hakkında</h3>
           <div class="settings-item">
             <label>Versiyon</label>
-            <div class="settings-value">2.4.1</div>
+            <div class="settings-value" id="appVersion">2.4.1</div>
+          </div>
+          <div class="settings-item">
+            <label>Güncelleme</label>
+            <div class="settings-value">Açılışta, internet varsa otomatik</div>
           </div>
           <div class="settings-item">
             <label>Lisans</label>

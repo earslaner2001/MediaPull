@@ -8,6 +8,13 @@ const fs = require('fs');
 const os = require('os');
 const crypto = require('crypto');
 const BinariesManager = require('./binaries-manager');
+const { checkForAppUpdate } = require('./app-updater');
+const { isTwitterOrXUrl, isYoutubeUrl, isTikTokUrl, isSupportedUrl } = require('../renderer/format-state');
+const {
+  buildTikTokDownloadArgs,
+  buildTikTokTranscodePlan,
+  isTikTokRetryableFailure
+} = require('./tiktok-download');
 
 const PROJECT_ROOT = path.join(__dirname, '..', '..');
 
@@ -300,16 +307,6 @@ function cleanupDownloadArtifacts(logText) {
   }
 }
 const APP_SIZE = { width: 1024, height: 640, minWidth: 900, minHeight: 550 };
-
-function isTwitterOrXUrl(url) {
-  try {
-    const h = new URL(url.trim()).hostname.toLowerCase();
-    return h === 'twitter.com' || h === 'www.twitter.com' || h === 'mobile.twitter.com' ||
-      h === 'x.com' || h === 'www.x.com';
-  } catch {
-    return false;
-  }
-}
 
 const TW_NLE_FORMAT =
   'best[protocol=https][ext=mp4]/best[ext=mp4]/bestvideo+bestaudio/best';
@@ -710,7 +707,7 @@ function extractErrorMessage(log) {
     .trim()
     .split('\n')
     .map((line) => line.replace(/\[info\]\s*/gi, '').trim())
-    .filter((line) => line && !/^\[(debug|youtube|twitter|x|generic)\]/i.test(line))
+    .filter((line) => line && !/^\[(debug|youtube|twitter|x|tiktok|vm\.tiktok|generic)\]/i.test(line))
     .slice(-3)
     .join(' ');
 }
@@ -730,7 +727,7 @@ function shouldSendLogLine(line) {
   if (!line) return false;
   if (isYoutubeForbidden(line)) return false;
   if (/^\[(info|debug)\]/i.test(line)) return false;
-  if (/^\[(youtube|twitter|x|generic)\]/i.test(line) && !/^ERROR:/i.test(line)) return false;
+  if (/^\[(youtube|twitter|x|tiktok|vm\.tiktok|generic)\]/i.test(line) && !/^ERROR:/i.test(line)) return false;
   if (/Deleting original file/i.test(line)) return false;
   if (/^ERROR:/i.test(line)) return true;
   if (/^WARNING:/i.test(line) && /unable|nsig|signature/i.test(line)) return true;
@@ -741,10 +738,7 @@ function shouldSendLogLine(line) {
   return false;
 }
 
-function userFacingError(log) {
-  if (isYoutubeForbidden(log)) {
-    return 'YouTube video akışı reddedildi (403). Bağlantıyı tekrar dene; motor güncel değilse arka planda yenilenir.';
-  }
+function userFacingError(log, url) {
   if (/Postprocessing:\s*Conversion failed/i.test(log)) {
     const detail = log
       .split('\n')
@@ -756,6 +750,12 @@ function userFacingError(log) {
       return `Video işleme başarısız: ${short}`;
     }
     return 'Video birleştirme veya H.264 dönüşümü başarısız. İndirmeyi tekrar dene; sorun sürerse Konsol Logları sekmesine bak.';
+  }
+  if (url && isTikTokUrl(url) && isTikTokRetryableFailure(log)) {
+    return 'TikTok bu isteği engelledi. Herkese açık bir video bağlantısını yeniden dene.';
+  }
+  if (isYoutubeForbidden(log)) {
+    return 'YouTube video akışı reddedildi (403). Bağlantıyı tekrar dene; motor güncel değilse arka planda yenilenir.';
   }
   return extractErrorMessage(log);
 }
@@ -784,7 +784,9 @@ function isH264VideoFormat(format) {
 function buildDownloadCommand(url, format, encoder = SOFTWARE_H264_ENCODER, {
   youtubePlayerClients = youtubePlayerClientAt(0),
   h264OutputMode = H264_OUTPUT_RECODE,
-  h264VideoMeta = {}
+  h264VideoMeta = {},
+  tiktokUserAgent = false,
+  tiktokDeviceId = null
 } = {}) {
   const downloadsDir = path.join(os.homedir(), 'Downloads', 'MediaPullDownloads');
   if (!fs.existsSync(downloadsDir)) {
@@ -796,17 +798,107 @@ function buildDownloadCommand(url, format, encoder = SOFTWARE_H264_ENCODER, {
   const ffmpegPath = binariesManager.getFfmpegPath();
   const urlTrimmed = url.trim();
   const isTwitter = isTwitterOrXUrl(urlTrimmed);
-  const isYoutube = !isTwitter;
+  const isTikTok = isTikTokUrl(urlTrimmed);
+  const isYoutube = isYoutubeUrl(urlTrimmed);
   const args = buildYtDlpArgs(ffmpegPath, outputTemplate, {
     youtube: isYoutube,
     twitter: isTwitter,
     youtubePlayerClients: isYoutube ? youtubePlayerClients : undefined
   });
 
-  applyFormatArgs(args, format, { isTwitter, encoder, h264OutputMode, h264VideoMeta });
+  if (isTikTok) {
+    // Download the clean stream only. yt-dlp 2026 skips --recode-video when the
+    // file is already mp4, which would leave HEVC in place, so main transcodes after.
+    args.push(...buildTikTokDownloadArgs(format, {
+      userAgent: tiktokUserAgent,
+      deviceId: tiktokDeviceId
+    }));
+  } else {
+    applyFormatArgs(args, format, { isTwitter, encoder, h264OutputMode, h264VideoMeta });
+  }
   args.push(urlTrimmed);
 
   return { ytDlpPath, args, encoder };
+}
+
+function finishDownload(session, label) {
+  activeDownload = null;
+  cleanupDownloadArtifacts(session.logAcc);
+  session.sender.send('download-complete', label || 'Dosya');
+}
+
+function startTikTokTranscode(session, inputPath) {
+  const plan = buildTikTokTranscodePlan(session.format);
+  if (!plan || !inputPath || !fs.existsSync(inputPath)) {
+    finishDownload(session, extractSavedLabel(session.logAcc));
+    return;
+  }
+
+  const parsed = path.parse(inputPath);
+  const tempPath = path.join(parsed.dir, `${parsed.name}.nle-tmp.${plan.container}`);
+  const finalPath = path.join(parsed.dir, `${parsed.name}.${plan.container}`);
+  const ffmpegPath = binariesManager.getFfmpegPath();
+  const args = ['-y', '-i', inputPath, ...plan.ffmpegArgs, tempPath];
+  const ff = spawn(ffmpegPath, args, { windowsHide: true });
+  session.proc = ff;
+  session.sender.send('download-phase', 'converting');
+  session.sender.send('download-log', plan.container === 'mov'
+    ? 'TikTok kaynağı Apple ProRes 422 HQ olarak kodlanıyor.'
+    : 'HEVC kaynak Premiere / After Effects için H.264 kodlanıyor.');
+
+  let errTail = '';
+  ff.stderr.on('data', (data) => {
+    const text = data.toString('utf-8');
+    errTail = `${errTail}${text}`.slice(-2000);
+    if (/frame=\s*\d+/i.test(text)) session.sender.send('download-phase', 'converting');
+  });
+
+  ff.on('close', (code) => {
+    if (session.pausing) {
+      session.pausing = false;
+      session.paused = true;
+      session.proc = null;
+      safeUnlink(tempPath);
+      session.sender.send('download-paused');
+      return;
+    }
+    if (session.cancelled) {
+      safeUnlink(tempPath);
+      activeDownload = null;
+      cleanupPartFiles(session.logAcc);
+      session.sender.send('download-cancelled');
+      return;
+    }
+    if (code !== 0 || !fs.existsSync(tempPath)) {
+      safeUnlink(tempPath);
+      activeDownload = null;
+      const detail = errTail.trim().split('\n').filter(Boolean).pop();
+      session.sender.send('download-error', detail
+        ? `TikTok videosu yeniden kodlanamadı: ${detail.slice(0, 220)}`
+        : 'TikTok videosu H.264 veya ProRes olarak kodlanamadı.');
+      return;
+    }
+
+    try {
+      if (path.normalize(inputPath) === path.normalize(finalPath)) {
+        const backup = `${inputPath}.src`;
+        fs.renameSync(inputPath, backup);
+        fs.renameSync(tempPath, finalPath);
+        safeUnlink(backup);
+      } else {
+        if (fs.existsSync(finalPath)) safeUnlink(finalPath);
+        fs.renameSync(tempPath, finalPath);
+        safeUnlink(inputPath);
+      }
+    } catch (err) {
+      safeUnlink(tempPath);
+      activeDownload = null;
+      session.sender.send('download-error', err.message || 'Kodlanan dosya yerine konamadı.');
+      return;
+    }
+
+    finishDownload(session, path.basename(finalPath));
+  });
 }
 
 const RE_PROGRESS = /(\d{1,3}\.\d+)%\s+of\s+~?\s*([\d.]+\s*\S+)\s+at\s+([\d.]+\s*\S+)(?:\s+ETA\s+(\d{2}:\d{2}))?/;
@@ -816,19 +908,26 @@ async function spawnDownload(sender, url, format, {
   retriedAfterUpdate = false,
   clientChainIndex = 0,
   retriedH264Software = false,
-  h264PlanCached = null
+  h264PlanCached = null,
+  retriedTikTokUserAgent = false,
+  tiktokDeviceId = null
 } = {}) {
   try {
-    if (!isTwitterOrXUrl(url)) {
+    const tiktok = isTikTokUrl(url);
+    const youtube = isYoutubeUrl(url);
+    if (youtube) {
       await binariesManager.ensureDeno();
     }
     const youtubePlayerClients = youtubePlayerClientAt(clientChainIndex);
-    const encoder = isH264VideoFormat(format)
+    const encoder = (!tiktok && isH264VideoFormat(format))
       ? (retriedH264Software ? SOFTWARE_H264_ENCODER : await binariesManager.detectH264Encoder())
       : SOFTWARE_H264_ENCODER;
+    const deviceId = tiktokDeviceId || null;
 
     let h264Plan = h264PlanCached;
-    if (!h264Plan && !isTwitterOrXUrl(url) && isH264VideoFormat(format)) {
+    if (tiktok && isH264VideoFormat(format)) {
+      h264Plan = { mode: H264_OUTPUT_RECODE, height: 1080, fps: 30 };
+    } else if (!h264Plan && youtube && isH264VideoFormat(format)) {
       try {
         h264Plan = await probeYoutubeH264Plan(url, format, youtubePlayerClients);
       } catch (err) {
@@ -843,7 +942,9 @@ async function spawnDownload(sender, url, format, {
     const { ytDlpPath, args } = buildDownloadCommand(url, format, encoder, {
       youtubePlayerClients,
       h264OutputMode,
-      h264VideoMeta
+      h264VideoMeta,
+      tiktokUserAgent: retriedTikTokUserAgent,
+      tiktokDeviceId: deviceId
     });
     console.log('YT-DLP:', ytDlpPath, args.join(' '));
 
@@ -865,6 +966,8 @@ async function spawnDownload(sender, url, format, {
     cancelled: false,
     retriedAfterUpdate,
     retriedH264Software,
+    retriedTikTokUserAgent,
+    tiktokDeviceId: deviceId,
     clientChainIndex,
     logAcc: '',
     lastLogLine: '',
@@ -915,7 +1018,7 @@ async function spawnDownload(sender, url, format, {
         );
       } else if (/\[download\]\s+Destination:/.test(trimmed)) {
         sender.send('download-phase', 'downloading');
-      } else if (/\[youtube\]|\[twitter\]|\[x\]|\[info\]|\[generic\]/i.test(trimmed)) {
+      } else if (/\[youtube\]|\[twitter\]|\[x\]|\[tiktok\]|\[vm\.tiktok\]|\[info\]|\[generic\]/i.test(trimmed)) {
         sender.send('download-phase', 'analyzing');
       }
 
@@ -934,6 +1037,14 @@ async function spawnDownload(sender, url, format, {
   }
 
   sender.send('download-phase', 'analyzing');
+  if (tiktok) {
+    sender.send('download-log', retriedTikTokUserAgent
+      ? 'TikTok bot engeli algılandı. Güncel User-Agent ile yeniden deneniyor.'
+      : 'TikTok: filigransız kaynak seçildi. Çıktı kurgu için yeniden kodlanacak.');
+    if (normalizeFormatKey(format) === 'yt-prores') {
+      sender.send('download-log', 'TikTok kaynağı Apple ProRes 422 HQ olarak yeniden kodlanacak.');
+    }
+  }
   if (isH264VideoFormat(format) && encoder?.label) {
     if (h264OutputMode === H264_OUTPUT_RECODE) {
       sender.send('download-log', `H.264 kodlayıcı: ${encoder.label}`);
@@ -975,13 +1086,29 @@ async function spawnDownload(sender, url, format, {
     }
 
     if (code === 0) {
-      activeDownload = null;
-      cleanupDownloadArtifacts(session.logAcc);
-      const label = extractSavedLabel(session.logAcc) || 'Dosya';
-      sender.send('download-complete', label);
+      const downloaded = resolveFinalOutputPath(session.logAcc);
+      if (isTikTokUrl(url) && buildTikTokTranscodePlan(format) && downloaded) {
+        startTikTokTranscode(session, downloaded);
+      } else {
+        finishDownload(session, extractSavedLabel(session.logAcc));
+      }
+    } else if (
+      isTikTokUrl(url) &&
+      !session.retriedTikTokUserAgent &&
+      isTikTokRetryableFailure(session.logAcc)
+    ) {
+      session.proc = null;
+      spawnDownload(sender, url, format, {
+        retriedAfterUpdate: session.retriedAfterUpdate,
+        clientChainIndex: session.clientChainIndex,
+        retriedH264Software: session.retriedH264Software,
+        h264PlanCached: session.h264Plan,
+        retriedTikTokUserAgent: true,
+        tiktokDeviceId: session.tiktokDeviceId
+      });
     } else if (
       isYoutubeForbidden(session.logAcc) &&
-      !isTwitterOrXUrl(url) &&
+      isYoutubeUrl(url) &&
       session.clientChainIndex + 1 < YOUTUBE_PLAYER_CLIENT_CHAIN.length
     ) {
       session.proc = null;
@@ -990,10 +1117,13 @@ async function spawnDownload(sender, url, format, {
       sender.send('download-phase', 'analyzing');
       spawnDownload(sender, url, format, {
         retriedAfterUpdate: session.retriedAfterUpdate,
-        clientChainIndex: nextIndex
+        clientChainIndex: nextIndex,
+        retriedTikTokUserAgent: session.retriedTikTokUserAgent,
+        tiktokDeviceId: session.tiktokDeviceId
       });
     } else if (
       isYoutubeForbidden(session.logAcc) &&
+      !isTikTokUrl(url) &&
       !session.retriedAfterUpdate
     ) {
       session.proc = null;
@@ -1011,7 +1141,9 @@ async function spawnDownload(sender, url, format, {
           if (activeDownload !== session) return;
           spawnDownload(sender, url, format, {
             retriedAfterUpdate: true,
-            clientChainIndex: 0
+            clientChainIndex: 0,
+            retriedTikTokUserAgent: session.retriedTikTokUserAgent,
+            tiktokDeviceId: session.tiktokDeviceId
           });
         });
     } else if (
@@ -1027,11 +1159,13 @@ async function spawnDownload(sender, url, format, {
         retriedAfterUpdate: session.retriedAfterUpdate,
         clientChainIndex: session.clientChainIndex,
         retriedH264Software: true,
-        h264PlanCached: session.h264Plan
+        h264PlanCached: session.h264Plan,
+        retriedTikTokUserAgent: session.retriedTikTokUserAgent,
+        tiktokDeviceId: session.tiktokDeviceId
       });
     } else {
       activeDownload = null;
-      sender.send('download-error', userFacingError(session.logAcc) || `yt-dlp çıkış kodu: ${code}`);
+      sender.send('download-error', userFacingError(session.logAcc, url) || `yt-dlp çıkış kodu: ${code}`);
     }
   });
 
@@ -1144,13 +1278,33 @@ async function checkAndDownloadBinaries() {
   }
 }
 
+const hasInstanceLock = app.isPackaged ? app.requestSingleInstanceLock() : true;
+if (!hasInstanceLock) {
+  app.quit();
+} else if (app.isPackaged) {
+  app.on('second-instance', () => {
+    if (!mainWindow || mainWindow.isDestroyed()) return;
+    if (mainWindow.isMinimized()) mainWindow.restore();
+    mainWindow.focus();
+  });
+}
+
 app.whenReady().then(async () => {
+  if (!hasInstanceLock) return;
   if (process.platform === 'win32') {
     app.setAppUserModelId('com.mediapull.app');
   }
   if (APP_ICON && process.platform === 'darwin' && app.dock) {
     app.dock.setIcon(APP_ICON);
   }
+
+  const updateResult = await checkForAppUpdate({
+    isPackaged: app.isPackaged,
+    devMode: process.env.MEDIAPULL_DEV === '1',
+    createLoadingWindow
+  });
+  if (updateResult === 'installing') return;
+
   loadLicenseState();
   
   // SECURITY: Verify existing license on app startup
@@ -1174,6 +1328,7 @@ app.whenReady().then(async () => {
     console.warn('Deno arka plan indirmesi:', err.message);
   });
 
+  ipcMain.handle('app:version', () => app.getVersion());
   ipcMain.handle('license:check', () => getLicenseSnapshot());
   ipcMain.handle('clipboard:read', () => readClipboardText());
 
@@ -1220,10 +1375,27 @@ app.whenReady().then(async () => {
 
   ipcMain.on('resume-ytdlp', () => {
     if (!activeDownload?.paused) return;
-    const { sender, url, format } = activeDownload;
+    const {
+      sender,
+      url,
+      format,
+      retriedTikTokUserAgent,
+      tiktokDeviceId,
+      retriedAfterUpdate,
+      clientChainIndex,
+      retriedH264Software,
+      h264Plan
+    } = activeDownload;
     activeDownload.paused = false;
     sender.send('download-resumed');
-    spawnDownload(sender, url, format);
+    spawnDownload(sender, url, format, {
+      retriedTikTokUserAgent,
+      tiktokDeviceId,
+      retriedAfterUpdate,
+      clientChainIndex,
+      retriedH264Software,
+      h264PlanCached: h264Plan
+    });
   });
 
   ipcMain.on('stop-ytdlp', () => {
@@ -1264,8 +1436,9 @@ app.whenReady().then(async () => {
   });
 
   ipcMain.on('start-ytdlp', async (event, url, format) => {
-    if (!url || typeof url !== 'string' || url.trim() === '') {
-      event.sender.send('download-error', 'Geçerli bir video bağlantısı girilmedi.');
+    const trimmedUrl = typeof url === 'string' ? url.trim() : '';
+    if (!trimmedUrl || !isSupportedUrl(trimmedUrl)) {
+      event.sender.send('download-error', 'Geçerli bir YouTube, X / Twitter veya TikTok bağlantısı gir.');
       return;
     }
 
@@ -1294,6 +1467,6 @@ app.whenReady().then(async () => {
     }
     activeDownload = null;
 
-    spawnDownload(event.sender, url, format);
+    spawnDownload(event.sender, trimmedUrl, format);
   });
 });
