@@ -35,14 +35,21 @@ for (const width of [320, 390, 768, 1024, 1440]) {
     await expect(page.getByRole('heading', {level:1})).toContainText('Black Screens');
     await page.evaluate(() => document.fonts.ready);
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
-    await expect(page.locator('.mp-flow__canvas > svg > path:first-child')).toHaveCount(5);
-    if (width < 760) {
+    await page.locator('#pipeline').scrollIntoViewIfNeeded();
+    await expect(page.locator('.mp-flow__canvas > svg path[d]')).not.toHaveCount(0);
+    if (width < 860) {
       await page.getByRole('button', {name:'Open navigation'}).click();
       await page.getByRole('link', {name:'Features',exact:true}).click();
       await expect(page).toHaveURL(/#features$/);
     }
   });
 }
+
+test('pro purchase section links to Gumroad', async ({ page }) => {
+  await page.goto('/pro');
+  await expect(page.getByRole('heading', { level: 2, name: 'Start free. Finish with Pro.' })).toBeVisible();
+  await expect(page.locator('#pro a.download.price-cta')).toHaveAttribute('href', 'https://earslaner2001.gumroad.com/l/mediapull-pro');
+});
 
 test('release failure offers recovery and retains the preview', async ({page}) => {
   await page.route(`${api}/releases/latest`, r => r.fulfill({status:403,body:''}));

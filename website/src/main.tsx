@@ -4,9 +4,13 @@ import NumberFlow from '@number-flow/react';
 import { ArrowDownToLine, ArrowRight, ArrowUpRight, AudioLines, Check, ChevronRight, CirclePlay, Clapperboard, Copy, Cpu, FileVideo, GitFork, Layers3, Menu, MonitorPlay, Star, Terminal, X } from 'lucide-react';
 import { Toaster, toast } from 'sonner';
 import './style.css';
+import AuthNav from './components/AuthNav';
 import Monitor from './components/Monitor';
 import Pipeline from './components/Pipeline';
+import Pricing from './components/Pricing';
 import { getInstaller, releases, repo, useRepository } from './github';
+import { gumroadPro } from './purchase';
+import { useAuth } from './useAuth';
 
 const docs = `${repo}#readme`;
 const clone = 'git clone https://github.com/earslaner2001/MediaPull.git';
@@ -73,18 +77,23 @@ function SectionTitle({ n, label, title }: { n: string; label: string; title: st
 
 function App() {
   const { stars, installer } = useRepository();
+  const googleHost = useRef<HTMLDivElement>(null);
+  const { user, error, signOut } = useAuth(googleHost);
   const [active, select] = useState(0);
   const [menu, setMenu] = useState(false);
   useEffect(() => {
-    const aliases: Record<string,string> = { ozellikler:'features', nasil:'pipeline', indir:'install', pro:'install' };
+    const aliases: Record<string,string> = { ozellikler:'features', nasil:'pipeline', indir:'install', pro:'pro' };
     const key = location.hash.slice(1) || location.pathname.split('/')[1];
     if (key) document.getElementById(aliases[key] ?? key)?.scrollIntoView();
   }, []);
   return <>
     <header className="site-nav"><div className="wrap nav-row"><div className="identity"><Logo/><span className="version">v2.4.3</span></div>
       <nav className={menu ? 'links open' : 'links'} id="navigation" onClick={() => setMenu(false)}>
-        <a href={docs}>Documentation <ArrowUpRight size={13}/></a><a href="#features">Features</a>
-      </nav><div className="nav-actions"><a className="stars" href={`${repo}/stargazers`} aria-label={`${stars} GitHub stars`}><Star size={15}/><NumberFlow value={stars} locales="en-US"/></a>
+        <a href={docs}>Documentation <ArrowUpRight size={13}/></a><a href="#features">Features</a><a href="#pro">Pro</a>
+      </nav><div className="nav-actions">
+      {!user?.isPro ? <a className="buy-pro" href={gumroadPro} target="_blank" rel="noopener noreferrer">Get Pro</a> : null}
+      <AuthNav hostRef={googleHost} user={user} error={error} signOut={signOut} />
+      <a className="stars" href={`${repo}/stargazers`} aria-label={`${stars} GitHub stars`}><Star size={15}/><NumberFlow value={stars} locales="en-US"/></a>
       <Download installer={installer} small/><button className="menu-toggle" onClick={() => setMenu(!menu)} aria-label={menu ? 'Close navigation' : 'Open navigation'} aria-expanded={menu} aria-controls="navigation">{menu ? <X/> : <Menu/>}</button></div>
     </div></header>
     <main className="wrap">
@@ -102,7 +111,8 @@ function App() {
           { icon: Cpu, title: 'Silent Auto-Updates & Native Speed', text: <><code>electron-updater</code> delivers updates via GitHub Releases. Local FFmpeg processing means zero cloud upload limits, with strict Electron sandboxing.</>, tag:'LOCAL RUNTIME' },
         ].map(({ icon: Icon, title, text, tag }, i) => <article key={title}><div className="feature-top"><Icon size={23}/><small>F - 0{i+1}</small></div><h3>{title}</h3><p>{text}</p><small className="feature-tag"><ChevronRight size={12}/>{tag}</small></article>)}</div>
       </section>
-      <section className="install section" id="install"><div className="eyebrow"><span className="index">03 -</span>QUICK INSTALL</div><h2>Get MediaPull.</h2><p>Install the Windows app or clone the source to build it yourself.</p><div className="install-actions"><Download installer={installer}/><CopyButton value={clone} command/></div></section>
+      <Pricing isPro={Boolean(user?.isPro)} />
+      <section className="install section" id="install"><div className="eyebrow"><span className="index">04 -</span>QUICK INSTALL</div><h2>Get MediaPull.</h2><p>Install the Windows app or clone the source to build it yourself.</p><div className="install-actions"><Download installer={installer}/><CopyButton value={clone} command/>{!user?.isPro ? <a className="secondary" href={gumroadPro} target="_blank" rel="noopener noreferrer">Buy Pro - $4.99<ArrowUpRight size={13}/></a> : null}</div></section>
     </main>
     <footer><div className="wrap foot"><Logo/><span>Built for video editors.</span><div><a href={`${repo}/blob/HEAD/LICENSE`}>MIT License</a><a href={repo}>GitHub <ArrowUpRight size={13}/></a></div></div></footer>
     <Toaster theme="dark" position="bottom-right" closeButton/>
