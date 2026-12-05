@@ -1,0 +1,114 @@
+.mp-flow {
+  --mp-mono: "JetBrains Mono Variable", "JetBrains Mono", Consolas, monospace;
+  container-type: inline-size;
+  isolation: isolate;
+  margin: 0;
+  overflow: hidden;
+  border: 1px solid rgba(255,255,255,.08);
+  border-radius: 8px;
+  color: #e8e7e9;
+  background-color: #111114;
+  background-image: radial-gradient(circle, #29292d .8px, transparent .9px);
+  background-size: 15px 15px;
+  font-family: "Inter Variable", Inter, system-ui, sans-serif;
+}
+.mp-flow *, .mp-flow *::before { box-sizing: border-box; }
+.mp-flow__canvas {
+  --mp-flow-axis: horizontal;
+  position: relative;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, .92fr) minmax(0, 1fr);
+  gap: clamp(32px, 6cqi, 100px);
+  padding: 26px clamp(20px, 4cqi, 60px) 30px;
+}
+.mp-flow__stage {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  gap: 12px;
+  min-width: 0;
+  padding-top: 40px;
+}
+.mp-flow__label, .mp-flow__status, .mp-flow small {
+  font-family: var(--mp-mono);
+}
+.mp-flow__label {
+  position: absolute;
+  top: 0; left: 0;
+  display: flex;
+  align-items: baseline;
+  gap: 9px;
+  color: #a4a2a8;
+  font-size: 10px;
+  line-height: 1.4;
+  letter-spacing: .12em;
+  text-transform: uppercase;
+}
+.mp-flow__label span { color: #7e7c84; letter-spacing: 0; }
+.mp-flow__label span::after { content: " /"; }
+.mp-flow__node, .mp-flow__engine {
+  display: flex;
+  align-items: center;
+  border: 1px solid #3c3b40;
+  border-radius: 8px;
+  background: linear-gradient(120deg, #242427, #1a1a1d);
+  box-shadow: inset 0 1px 0 #ffffff06;
+}
+.mp-flow__node {
+  gap: clamp(8px, 1.15cqi, 16px);
+  padding: 13px clamp(10px, 1.5cqi, 20px);
+  min-height: 57px;
+}
+.mp-flow__node svg { flex: 0 0 23px; width: 23px; height: 23px; color: #c9c8cc; }
+.mp-flow strong { display: block; font-size: clamp(13px, 1.4cqi, 16px); line-height: 1.3; font-weight: 600; letter-spacing: -.025em; }
+.mp-flow small { display: block; margin-top: 4px; color: #aaa8af; font-size: 10px; line-height: 1.5; }
+.mp-flow__engine {
+  flex-direction: column;
+  justify-content: center;
+  padding: 22px 10px;
+  text-align: center;
+  border-color: #704644;
+  background: linear-gradient(150deg, #342323, #231d1e 54%, #211d1e);
+}
+.mp-flow__chip {
+  width: 35px; height: 35px; padding: 5px;
+  margin-bottom: 12px;
+  color: #ead4d3;
+  background: #843e3c;
+  border: 1px solid #a85855;
+  border-radius: 7px;
+}
+.mp-flow__chip svg { display: block; width: 100%; height: 100%; }
+.mp-flow__engine small { color: #beaaa9; }
+.mp-flow__status {
+  display: flex; justify-content: flex-end; align-items: center;
+  gap: 9px; margin: 0;
+  padding: 12px clamp(16px, 4cqi, 60px);
+  border-top: 1px solid #2e2e33; background: #151518;
+  color: #b6b4bb; font-size: 11px; line-height: 1.5;
+}
+.mp-flow__status span { color: #e1dcda; }
+@container (max-width: 640px) {
+  .mp-flow__canvas {
+    --mp-flow-axis: vertical;
+    grid-template-columns: 1fr;
+    gap: 42px;
+    padding: 20px clamp(10px, 3cqi, 24px);
+  }
+  .mp-flow__stage {
+    display: grid; align-items: stretch;
+    gap: clamp(4px, 2cqi, 14px); padding-top: 0;
+  }
+  .mp-flow__inputs { grid-template-columns: repeat(3, minmax(0, 1fr)); padding-top: 26px; }
+  .mp-flow__process { justify-items: center; }
+  .mp-flow__outputs { grid-template-columns: repeat(2, minmax(0, 1fr)); padding-bottom: 26px; }
+  .mp-flow__outputs .mp-flow__label { top: auto; bottom: 0; }
+  .mp-flow__process .mp-flow__label { left: 0; top: 50%; writing-mode: vertical-rl; transform: translateY(-50%) rotate(180deg); }
+  .mp-flow__engine { width: min(58cqi, 225px); padding: 15px 8px; }
+  .mp-flow__chip { margin-bottom: 7px; }
+  .mp-flow__node { flex-direction: column; justify-content: center; gap: 7px; padding: 12px 4px; text-align: center; }
+  .mp-flow__node strong { font-size: clamp(11px, 3cqi, 14px); }
+  .mp-flow__node small { font-size: clamp(8px, 2.2cqi, 10px); }
+  .mp-flow__status { justify-content: flex-start; font-size: 10px; }
+}

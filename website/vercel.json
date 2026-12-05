@@ -1,10 +1,14 @@
 {
+  "framework": "vite",
+  "outputDirectory": "dist",
   "trailingSlash": false,
   "rewrites": [
     { "source": "/ozellikler", "destination": "/index.html" },
     { "source": "/nasil", "destination": "/index.html" },
     { "source": "/pro", "destination": "/index.html" },
-    { "source": "/indir", "destination": "/index.html" }
+    { "source": "/indir", "destination": "/index.html" },
+    { "source": "/landing.html", "destination": "/index.html" },
+    { "source": "/:section(ozellikler|nasil|pro|indir)/index.html", "destination": "/index.html" }
   ],
   "headers": [
     {
