@@ -79,10 +79,10 @@ export default function Monitor({ preset }: { preset: number }) {
     <div className="mpmon-screen">
       <Landscape id={id}/>
       <div className="mpmon-frame" aria-hidden="true"><i/><i/><i/><i/></div>
-      <span className="mpmon-shot">CAM 01 <b>/</b> LANDSCAPE</span>
+      <span className="mpmon-shot">CAM 01 <b>-</b> LANDSCAPE</span>
       <span className="mpmon-tc">TC&nbsp; 00:00:12:08</span>
       <span className="mpmon-cross" aria-hidden="true">+</span>
-      <span className="mpmon-meta">{outputs[preset] ?? outputs[0]} <b>/</b> 24 FPS</span>
+      <span className="mpmon-meta">{outputs[preset] ?? outputs[0]} <b>-</b> 24 FPS</span>
     </div>
     <div className="mpmon-edit" aria-hidden="true">
       <div className="mpmon-seq"><span>SEQUENCE 01</span><span>00:00:30:00</span></div>

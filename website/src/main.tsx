@@ -11,9 +11,9 @@ import { getInstaller, releases, repo, useRepository } from './github';
 const docs = `${repo}#readme`;
 const clone = 'git clone https://github.com/earslaner2001/MediaPull.git';
 const presets = [
-  { title: 'YouTube 4K HDR', source: 'VP9 / AV1', file: 'alpine-sequence.mp4', codec: 'avc1 / yuv420p', detail: '3840×2160 · AAC', icon: CirclePlay },
-  { title: 'TikTok No-Watermark', source: 'ByteVC1 HEVC', file: 'vertical-cut.mp4', codec: 'avc1 / yuv420p', detail: '1080×1920 · AAC', icon: AudioLines },
-  { title: 'Apple ProRes 422 HQ', source: 'VP9 / AV1', file: 'alpine-master.mov', codec: 'prores_ks .mov', detail: '10-bit · 4:2:2', icon: Clapperboard },
+  { title: 'YouTube 4K HDR', source: 'VP9 / AV1', file: 'alpine-sequence.mp4', codec: 'avc1 / yuv420p', detail: '3840×2160 - AAC', icon: CirclePlay },
+  { title: 'TikTok No-Watermark', source: 'ByteVC1 HEVC', file: 'vertical-cut.mp4', codec: 'avc1 / yuv420p', detail: '1080×1920 - AAC', icon: AudioLines },
+  { title: 'Apple ProRes 422 HQ', source: 'VP9 / AV1', file: 'alpine-master.mov', codec: 'prores_ks .mov', detail: '10-bit - 4:2:2', icon: Clapperboard },
 ];
 
 function Logo() {
@@ -50,7 +50,7 @@ function Queue({ active, select }: { active: number; select: (i: number) => void
   const row = presets[active];
   const buttons = useRef<(HTMLButtonElement | null)[]>([]);
   return <section className="queue" id="preview" aria-label="Interactive queue preview">
-    <div className="queue-bar"><div className="console-label"><Terminal size={16}/>TRANSCODE QUEUE<span className="slash">/</span><span className="dim">SIMULATOR</span></div><div className="live"><i/> Live preview</div></div>
+    <div className="queue-bar"><div className="console-label"><Terminal size={16}/>TRANSCODE QUEUE<span className="slash">-</span><span className="dim">SIMULATOR</span></div><div className="live"><i/> Live preview</div></div>
     <div className="tabs" role="tablist" aria-label="Output preset">{presets.map(({title, icon: Icon}, i) =>
       <button key={title} ref={el => { buttons.current[i] = el; }} role="tab" id={`tab-${i}`} aria-selected={i === active} aria-controls="queue-result" tabIndex={i === active ? 0 : -1}
         onClick={() => select(i)} onKeyDown={e => {
@@ -61,14 +61,14 @@ function Queue({ active, select }: { active: number; select: (i: number) => void
     <div className="queue-data" id="queue-result" role="tabpanel" aria-labelledby={`tab-${active}`}>
       <div><small>SOURCE CODEC</small><span><FileVideo size={15}/>{row.source}</span></div>
       <div><small>ENGINE STATUS</small><span>Transcoding <ArrowRight size={13}/><b>Editor-Ready</b></span></div>
-      <div><small>OUTPUT FILE</small><span>{row.file}</span><code>{row.codec} · {row.detail}</code></div>
+      <div><small>OUTPUT FILE</small><span>{row.file}</span><code>{row.codec} - {row.detail}</code></div>
       <CopyButton key={row.title} value={`${row.title} | ${row.source} → Editor-Ready | ${row.file} | ${row.codec} | ${row.detail}`}/>
     </div>
   </section>;
 }
 
 function SectionTitle({ n, label, title }: { n: string; label: string; title: string }) {
-  return <div className="section-title"><div className="eyebrow"><span className="index">{n} /</span>{label}</div><h2>{title}</h2></div>;
+  return <div className="section-title"><div className="eyebrow"><span className="index">{n} -</span>{label}</div><h2>{title}</h2></div>;
 }
 
 function App() {
@@ -88,7 +88,7 @@ function App() {
       <Download installer={installer} small/><button className="menu-toggle" onClick={() => setMenu(!menu)} aria-label={menu ? 'Close navigation' : 'Open navigation'} aria-expanded={menu} aria-controls="navigation">{menu ? <X/> : <Menu/>}</button></div>
     </div></header>
     <main className="wrap">
-      <section className="hero"><div className="hero-copy"><div className="hero-badge"><i/> OPEN SOURCE <em>•</em> WINDOWS DESKTOP <em>•</em> ZERO CODEC ERRORS</div>
+      <section className="hero"><div className="hero-copy"><div className="hero-badge"><i/> OPEN SOURCE - WINDOWS DESKTOP - ZERO CODEC ERRORS</div>
         <h1>Stop Fighting <span>Black Screens</span> in Premiere &amp; After Effects.</h1>
         <p>Download YouTube, X, and watermark-free TikTok videos directly into editor-ready <strong>H.264 (yuv420p)</strong> or <strong>Apple ProRes 422 HQ (.mov)</strong>. Built with yt-dlp, Deno, and FFmpeg.</p>
         <div className="hero-actions"><Download installer={installer}/><a className="secondary" href={repo}><GitFork size={16}/>View source<ArrowUpRight size={13}/></a></div>
@@ -100,9 +100,9 @@ function App() {
           { icon: MonitorPlay, title: 'Zero-Crash Codecs', text: <>Forces <code>libx264 -pix_fmt yuv420p</code> + AAC (avc1) or 10-bit Apple ProRes 422 HQ (.mov), so your timeline never chokes on VP9, AV1, or HEVC.</>, tag:'CODEC COMPATIBILITY' },
           { icon: Layers3, title: 'Watermark-Free TikTok', text: <>Paste standard links, <code>vm.tiktok.com</code>, <code>vt.tiktok.com</code>, or <code>/t/</code> short URLs. Skip watermarked streams and re-encode ByteVC1 automatically, without cookies.</>, tag:'SOURCE HANDLING' },
           { icon: Cpu, title: 'Silent Auto-Updates & Native Speed', text: <><code>electron-updater</code> delivers updates via GitHub Releases. Local FFmpeg processing means zero cloud upload limits, with strict Electron sandboxing.</>, tag:'LOCAL RUNTIME' },
-        ].map(({ icon: Icon, title, text, tag }, i) => <article key={title}><div className="feature-top"><Icon size={23}/><small>F / 0{i+1}</small></div><h3>{title}</h3><p>{text}</p><small className="feature-tag"><ChevronRight size={12}/>{tag}</small></article>)}</div>
+        ].map(({ icon: Icon, title, text, tag }, i) => <article key={title}><div className="feature-top"><Icon size={23}/><small>F - 0{i+1}</small></div><h3>{title}</h3><p>{text}</p><small className="feature-tag"><ChevronRight size={12}/>{tag}</small></article>)}</div>
       </section>
-      <section className="install section" id="install"><div className="eyebrow"><span className="index">03 /</span>QUICK INSTALL</div><h2>Get MediaPull.</h2><p>Install the Windows app or clone the source to build it yourself.</p><div className="install-actions"><Download installer={installer}/><CopyButton value={clone} command/></div></section>
+      <section className="install section" id="install"><div className="eyebrow"><span className="index">03 -</span>QUICK INSTALL</div><h2>Get MediaPull.</h2><p>Install the Windows app or clone the source to build it yourself.</p><div className="install-actions"><Download installer={installer}/><CopyButton value={clone} command/></div></section>
     </main>
     <footer><div className="wrap foot"><Logo/><span>Built for video editors.</span><div><a href={`${repo}/blob/HEAD/LICENSE`}>MIT License</a><a href={repo}>GitHub <ArrowUpRight size={13}/></a></div></div></footer>
     <Toaster theme="dark" position="bottom-right" closeButton/>

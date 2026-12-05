@@ -46,7 +46,7 @@
   text-transform: uppercase;
 }
 .mp-flow__label span { color: #7e7c84; letter-spacing: 0; }
-.mp-flow__label span::after { content: " /"; }
+.mp-flow__label span::after { content: " -"; }
 .mp-flow__node, .mp-flow__engine {
   display: flex;
   align-items: center;
