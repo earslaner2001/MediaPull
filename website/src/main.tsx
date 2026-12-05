@@ -17,7 +17,7 @@ const presets = [
 ];
 
 function Logo() {
-  return <a className="brand" href="/" aria-label="MediaPull homepage"><img src="/mark.svg" alt="" width="31" height="31" />MediaPull</a>;
+  return <a className="brand" href="/" aria-label="MediaPull homepage"><img src="/icon.png" alt="" width="31" height="31" />MediaPull</a>;
 }
 
 function Download({ installer, small = false }: { installer: string | null; small?: boolean }) {
