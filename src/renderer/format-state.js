@@ -65,6 +65,22 @@
     webShort: TIKTOK_WEB_SHORT_URL
   });
 
+  // Reel, post and IGTV: /reel/<id>, /reels/<id>, /p/<id>, /tv/<id>, plus the
+  // share form /<username>/reel/<id>. Profiles (/username/), stories and
+  // /reels/audio/ pages do not match.
+  const INSTAGRAM_POST_URL =
+    /^https?:\/\/(?:(?:www|m)\.)?instagram\.com\/(?:(?!(?:stories|highlights|explore|accounts)\/)[A-Za-z0-9._]+\/)?(reels?|p|tv)\/(?!audio(?:[/?#]|$))([A-Za-z0-9_-]{5,64})\/?(?:[?#][^\s]*)?$/i;
+
+  const INSTAGRAM_URL_RULES = Object.freeze({
+    post: INSTAGRAM_POST_URL
+  });
+
+  const INSTAGRAM_HOSTS = new Set([
+    'instagram.com',
+    'www.instagram.com',
+    'm.instagram.com'
+  ]);
+
   function createFormatState(initial) {
     return {
       kind: initial?.kind || KIND.MP4,
@@ -177,15 +193,36 @@
       TIKTOK_WEB_SHORT_URL.test(value);
   }
 
+  function isInstagramUrl(raw) {
+    return INSTAGRAM_POST_URL.test(String(raw || '').trim());
+  }
+
+  // Canonical post URL without tracking parameters (?igsh=, ?dmpr=, ?img_index=).
+  // Returns '' for anything that is not a supported Instagram post link.
+  function normalizeInstagramUrl(raw) {
+    const match = String(raw || '').trim().match(INSTAGRAM_POST_URL);
+    if (!match) return '';
+    const kind = match[1].toLowerCase() === 'reels' ? 'reel' : match[1].toLowerCase();
+    return `https://www.instagram.com/${kind}/${match[2]}/`;
+  }
+
   function isSupportedUrl(raw) {
-    return isTwitterOrXUrl(raw) || isYoutubeUrl(raw) || isTikTokUrl(raw);
+    return isTwitterOrXUrl(raw) || isYoutubeUrl(raw) || isTikTokUrl(raw) || isInstagramUrl(raw);
   }
 
   function detectPlatform(raw) {
     if (isTikTokUrl(raw)) return 'tiktok';
+    if (isInstagramUrl(raw)) return 'instagram';
     if (isTwitterOrXUrl(raw)) return 'x';
     if (isYoutubeUrl(raw)) return 'youtube';
     return '';
+  }
+
+  function unsupportedUrlMessage(raw) {
+    if (INSTAGRAM_HOSTS.has(hostnameOf(raw)) && !isInstagramUrl(raw)) {
+      return 'Instagram profil ve hikaye bağlantıları desteklenmiyor. Bir Reels, gönderi (/p/) veya IGTV bağlantısı yapıştır.';
+    }
+    return 'Geçerli bir YouTube, X / Twitter, TikTok veya Instagram bağlantısı gir.';
   }
 
   function normalizeProgress(data) {
@@ -225,11 +262,15 @@
     isCardActive,
     isCardLocked,
     TIKTOK_URL_RULES,
+    INSTAGRAM_URL_RULES,
     isTwitterOrXUrl,
     isYoutubeUrl,
     isTikTokUrl,
+    isInstagramUrl,
+    normalizeInstagramUrl,
     isSupportedUrl,
     detectPlatform,
+    unsupportedUrlMessage,
     normalizeProgress,
     displaySpeed,
     displayEta

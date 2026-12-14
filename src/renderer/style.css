@@ -844,6 +844,44 @@ button:active:not(:disabled) {
   color: var(--text);
 }
 
+.settings-actions {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+  min-width: 0;
+}
+
+.settings-actions code {
+  max-width: 260px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.settings-actions [hidden] {
+  display: none;
+}
+
+.settings-note {
+  margin: -2px 2px 8px;
+  font-size: 12px;
+  line-height: 1.45;
+  color: var(--text-dim);
+}
+
+.settings-note.is-ok {
+  color: var(--ok);
+}
+
+.settings-note.is-warn {
+  color: var(--warn);
+}
+
+.settings-note.is-error {
+  color: var(--err);
+}
+
 /* Spinner */
 .spinner {
   display: none;

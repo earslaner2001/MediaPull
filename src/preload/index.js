@@ -25,6 +25,8 @@ function isSupportedMediaUrl(raw) {
     /^https?:\/\/(?:vm|vt)\.tiktok\.com\/[A-Za-z0-9_-]+\/?(?:[?#][^\s]*)?$/i;
   const tiktokWebShort =
     /^https?:\/\/(?:(?:www|m)\.)?tiktok\.com\/t\/[A-Za-z0-9_-]+\/?(?:[?#][^\s]*)?$/i;
+  const instagramPost =
+    /^https?:\/\/(?:(?:www|m)\.)?instagram\.com\/(?:(?!(?:stories|highlights|explore|accounts)\/)[A-Za-z0-9._]+\/)?(reels?|p|tv)\/(?!audio(?:[/?#]|$))([A-Za-z0-9_-]{5,64})\/?(?:[?#][^\s]*)?$/i;
 
   const value = String(raw || '').trim();
   let host = '';
@@ -40,7 +42,8 @@ function isSupportedMediaUrl(raw) {
   const tiktok = tiktokStandard.test(value) || tiktokShort.test(value) || tiktokWebShort.test(value);
   const twitter = twitterHosts.has(host);
   const youtube = youtubeHosts.has(host) || host.endsWith('.youtube.com');
-  return twitter || youtube || tiktok;
+  const instagram = instagramPost.test(value);
+  return twitter || youtube || tiktok || instagram;
 }
 
 function on(channel, handler) {
@@ -81,6 +84,12 @@ const mediaPullAPI = {
   windowMaximize: () => ipcRenderer.send('window-maximize'),
   windowClose: () => ipcRenderer.send('window-close'),
   onWindowMaximized: (handler) => on('window-maximized', handler),
+
+  // The cookies.txt path is chosen and stored by the main process only; the
+  // renderer never supplies a file path.
+  instagramCookiesStatus: () => ipcRenderer.invoke('instagram-cookies:status'),
+  instagramCookiesChoose: () => ipcRenderer.invoke('instagram-cookies:choose'),
+  instagramCookiesClear: () => ipcRenderer.invoke('instagram-cookies:clear'),
 
   readClipboard: () => ipcRenderer.invoke('clipboard:read'),
   notify: (payload) => ipcRenderer.send('app-notify', payload),

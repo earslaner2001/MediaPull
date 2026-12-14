@@ -54,7 +54,11 @@
     downloadTitle: document.getElementById('downloadTitle'),
     currentFormat: document.getElementById('currentFormat'),
     audioToggle: document.getElementById('audioToggle'),
-    encoderInfo: document.getElementById('encoderInfo')
+    encoderInfo: document.getElementById('encoderInfo'),
+    igCookiesFile: document.getElementById('igCookiesFile'),
+    igCookiesNote: document.getElementById('igCookiesNote'),
+    btnIgCookiesChoose: document.getElementById('btnIgCookiesChoose'),
+    btnIgCookiesClear: document.getElementById('btnIgCookiesClear')
   };
 
   const state = {
@@ -270,7 +274,8 @@
     const labels = {
       x: 'X / TWITTER',
       youtube: 'YOUTUBE',
-      tiktok: 'TIKTOK'
+      tiktok: 'TIKTOK',
+      instagram: 'INSTAGRAM'
     };
     els.platformChip.classList.add('is-on');
     els.platformChip.textContent = labels[platform] || '';
@@ -288,7 +293,7 @@
       const found = (text.match(/https?:\/\/[^\s<>"']+/gi) || []).find((u) => F.isSupportedUrl(u));
       const value = found || text;
       if (!value) {
-        setStatus('Pano boş. Önce bir YouTube, X / Twitter veya TikTok bağlantısı kopyala.', 'error');
+        setStatus('Pano boş. Önce bir YouTube, X / Twitter, TikTok veya Instagram bağlantısı kopyala.', 'error');
         return;
       }
       els.url.value = value;
@@ -303,17 +308,19 @@
   }
 
   function startDownload() {
-    const url = els.url.value.trim();
-    if (!url) {
+    const entered = els.url.value.trim();
+    if (!entered) {
       setStatus('Link yok.', 'error');
       logLine('URL girilmedi.', 'err');
       return;
     }
-    if (!F.isSupportedUrl(url)) {
-      setStatus('Geçerli bir YouTube, X / Twitter veya TikTok bağlantısı gir.', 'error');
+    if (!F.isSupportedUrl(entered)) {
+      setStatus(F.unsupportedUrlMessage(entered), 'error');
       logLine('Geçersiz bağlantı.', 'err');
       return;
     }
+    // Instagram share links carry tracking parameters (?igsh=, ?dmpr=).
+    const url = F.normalizeInstagramUrl(entered) || entered;
 
     const resolved = F.resolveFormat(state.format);
     if (resolved.pro && !requirePro('Bu format Pro plana özel. Lütfen Pro\'ya geç.')) {
@@ -538,14 +545,14 @@
     api?.onDownloadProgress?.(applyProgress);
     api?.onDownloadLog?.((line) => {
       const text = String(line || '').replace(/\[info\]\s*/gi, '').trim();
-      if (!text || /^\[(debug|youtube|twitter|x|tiktok|vm\.tiktok|generic)\]/i.test(text)) return;
+      if (!text || /^\[(debug|youtube|twitter|x|tiktok|vm\.tiktok|instagram|generic)\]/i.test(text)) return;
       logLine(text, 'dim');
     });
     api?.onDownloadPhase?.((phase) => {
       setPhase(phase);
       logLine(PHASE_LABELS[phase] || phase, 'info');
       if (phase === 'converting') {
-        setStatus(F.isTikTokUrl(els.url.value)
+        setStatus(F.isTikTokUrl(els.url.value) || F.isInstagramUrl(els.url.value)
           ? 'Premiere / After Effects uyumu için video yeniden kodlanıyor.'
           : 'Adobe uyumlu H.264 kodlanıyor. GPU varsa bu adım çok daha kısa sürer.');
         setMetric(els.speed, null);
@@ -596,6 +603,78 @@
     });
   }
 
+  const IG_COOKIES_HINT =
+    'İsteğe bağlı. Herkese açık gönderiler çerezsiz iner; dosya yalnızca Instagram giriş istediğinde kullanılır.';
+
+  function setInstagramCookiesNote(text, type = '') {
+    els.igCookiesNote.textContent = text;
+    els.igCookiesNote.className = 'settings-note' + (type ? ` is-${type}` : '');
+  }
+
+  // The snapshot holds the file path and counts only, never cookie values.
+  function renderInstagramCookies(snapshot) {
+    const configured = !!snapshot?.configured;
+    els.igCookiesFile.textContent = configured ? snapshot.fileName : 'Seçilmedi';
+    els.igCookiesFile.title = configured ? snapshot.path : '';
+    els.btnIgCookiesClear.hidden = !configured;
+
+    if (!configured) {
+      setInstagramCookiesNote(IG_COOKIES_HINT);
+    } else if (!snapshot.valid) {
+      setInstagramCookiesNote(`Dosya kullanılamıyor: ${snapshot.error}`, 'error');
+    } else if (!snapshot.hasSession) {
+      setInstagramCookiesNote('Dosyada oturum çerezi (sessionid) yok; giriş isteyen gönderiler açılmayabilir.', 'warn');
+    } else if (snapshot.sessionExpired) {
+      setInstagramCookiesNote('Oturum çerezinin süresi dolmuş. cookies.txt dosyasını yeniden dışa aktar.', 'warn');
+    } else {
+      setInstagramCookiesNote(
+        `${snapshot.cookieCount} Instagram çerezi hazır. Yalnızca Instagram giriş istediğinde kullanılır; dosyan değiştirilmez.`,
+        'ok'
+      );
+    }
+  }
+
+  function bindInstagramCookies() {
+    if (!els.btnIgCookiesChoose || !els.btnIgCookiesClear || !els.igCookiesFile || !els.igCookiesNote) return;
+
+    els.btnIgCookiesChoose.addEventListener('click', async () => {
+      if (!api?.instagramCookiesChoose) return;
+      els.btnIgCookiesChoose.disabled = true;
+      try {
+        const result = await api.instagramCookiesChoose();
+        renderInstagramCookies(result);
+        if (result?.ok) {
+          showToast('Instagram çerez dosyası kaydedildi');
+          logLine('Instagram çerez dosyası seçildi.', 'ok');
+        } else if (!result?.cancelled) {
+          setInstagramCookiesNote(`Seçilen dosya kullanılamadı: ${result?.error || 'bilinmeyen hata'}`, 'error');
+        }
+      } catch (err) {
+        setInstagramCookiesNote(err?.message || 'Dosya seçilemedi.', 'error');
+      } finally {
+        els.btnIgCookiesChoose.disabled = false;
+      }
+    });
+
+    els.btnIgCookiesClear.addEventListener('click', async () => {
+      if (!api?.instagramCookiesClear) return;
+      try {
+        const result = await api.instagramCookiesClear();
+        renderInstagramCookies(result);
+        if (result?.ok) {
+          showToast('Instagram çerez dosyası kaldırıldı');
+          logLine('Instagram çerez dosyası ayarı temizlendi.', 'warn');
+        } else {
+          setInstagramCookiesNote(result?.error || 'Ayar temizlenemedi.', 'error');
+        }
+      } catch (err) {
+        setInstagramCookiesNote(err?.message || 'Ayar temizlenemedi.', 'error');
+      }
+    });
+
+    api?.instagramCookiesStatus?.().then(renderInstagramCookies).catch(() => {});
+  }
+
   function bindUi() {
     els.btnPaste.addEventListener('click', pasteUrl);
     els.btnStart.addEventListener('click', startDownload);
@@ -636,6 +715,7 @@
   bindLicense();
   bindIpc();
   bindUi();
+  bindInstagramCookies();
   switchView('downloads');
 
   if (api?.getAppVersion) {

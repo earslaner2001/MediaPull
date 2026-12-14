@@ -9,12 +9,37 @@ const os = require('os');
 const crypto = require('crypto');
 const BinariesManager = require('./binaries-manager');
 const { checkForAppUpdate } = require('./app-updater');
-const { isTwitterOrXUrl, isYoutubeUrl, isTikTokUrl, isSupportedUrl } = require('../renderer/format-state');
+const {
+  isTwitterOrXUrl,
+  isYoutubeUrl,
+  isTikTokUrl,
+  isInstagramUrl,
+  normalizeInstagramUrl,
+  isSupportedUrl,
+  unsupportedUrlMessage
+} = require('../renderer/format-state');
 const {
   buildTikTokDownloadArgs,
   buildTikTokTranscodePlan,
   isTikTokRetryableFailure
 } = require('./tiktok-download');
+const {
+  buildInstagramProbeArgs,
+  buildInstagramDownloadArgs,
+  buildInstagramOutputTemplate,
+  buildInstagramTranscodePlan,
+  instagramRawPrefix,
+  resolveInstagramFinalPath,
+  classifyInstagramFailure,
+  readInstagramProbe,
+  isInstagramLoginWall,
+  instagramErrorMessage,
+  inspectInstagramCookiesFile,
+  createInstagramWorkspace,
+  writeInstagramCookieJar,
+  disposeInstagramWorkspace,
+  purgeStaleInstagramWorkspaces
+} = require('./instagram-download');
 
 const PROJECT_ROOT = path.join(__dirname, '..', '..');
 
@@ -192,6 +217,47 @@ function getLicenseSnapshot() {
     isPro: isProUser,
     masked: licenseMasked,
     storeUrl: LICENSE_STORE_URL
+  };
+}
+
+// Path of the user's Instagram cookies.txt. Only the path is stored; the file
+// is read when a download needs it and its values never leave the main process.
+let instagramCookiesFile = '';
+
+function settingsFilePath() {
+  return path.join(app.getPath('userData'), 'settings.json');
+}
+
+function loadSettings() {
+  try {
+    const raw = JSON.parse(fs.readFileSync(settingsFilePath(), 'utf8'));
+    instagramCookiesFile = typeof raw.instagramCookiesFile === 'string' ? raw.instagramCookiesFile : '';
+  } catch {
+    instagramCookiesFile = '';
+  }
+}
+
+function saveSettings() {
+  fs.writeFileSync(settingsFilePath(), JSON.stringify({
+    instagramCookiesFile
+  }, null, 2), 'utf8');
+}
+
+function getInstagramCookiesSnapshot() {
+  if (!instagramCookiesFile) {
+    return { configured: false, path: '', fileName: '', valid: false, error: '' };
+  }
+  const cookies = inspectInstagramCookiesFile(instagramCookiesFile);
+  return {
+    configured: true,
+    path: instagramCookiesFile,
+    fileName: path.basename(instagramCookiesFile),
+    valid: cookies.ok,
+    error: cookies.ok ? '' : cookies.error,
+    cookieCount: cookies.ok ? cookies.instagramCount : 0,
+    hasSession: cookies.ok ? cookies.hasSession : false,
+    sessionExpired: cookies.ok ? cookies.sessionExpired : false,
+    sessionExpiresAt: cookies.ok ? cookies.sessionExpiresAt : null
   };
 }
 
@@ -707,7 +773,7 @@ function extractErrorMessage(log) {
     .trim()
     .split('\n')
     .map((line) => line.replace(/\[info\]\s*/gi, '').trim())
-    .filter((line) => line && !/^\[(debug|youtube|twitter|x|tiktok|vm\.tiktok|generic)\]/i.test(line))
+    .filter((line) => line && !/^\[(debug|youtube|twitter|x|tiktok|vm\.tiktok|instagram|generic)\]/i.test(line))
     .slice(-3)
     .join(' ');
 }
@@ -727,7 +793,7 @@ function shouldSendLogLine(line) {
   if (!line) return false;
   if (isYoutubeForbidden(line)) return false;
   if (/^\[(info|debug)\]/i.test(line)) return false;
-  if (/^\[(youtube|twitter|x|tiktok|vm\.tiktok|generic)\]/i.test(line) && !/^ERROR:/i.test(line)) return false;
+  if (/^\[(youtube|twitter|x|tiktok|vm\.tiktok|instagram|generic)\]/i.test(line) && !/^ERROR:/i.test(line)) return false;
   if (/Deleting original file/i.test(line)) return false;
   if (/^ERROR:/i.test(line)) return true;
   if (/^WARNING:/i.test(line) && /unable|nsig|signature/i.test(line)) return true;
@@ -781,6 +847,14 @@ function isH264VideoFormat(format) {
   return key === 'yt-1080-avc1' || key === 'yt-4k-avc1';
 }
 
+function ensureDownloadsDir() {
+  const downloadsDir = path.join(os.homedir(), 'Downloads', 'MediaPullDownloads');
+  if (!fs.existsSync(downloadsDir)) {
+    fs.mkdirSync(downloadsDir, { recursive: true });
+  }
+  return downloadsDir;
+}
+
 function buildDownloadCommand(url, format, encoder = SOFTWARE_H264_ENCODER, {
   youtubePlayerClients = youtubePlayerClientAt(0),
   h264OutputMode = H264_OUTPUT_RECODE,
@@ -788,11 +862,7 @@ function buildDownloadCommand(url, format, encoder = SOFTWARE_H264_ENCODER, {
   tiktokUserAgent = false,
   tiktokDeviceId = null
 } = {}) {
-  const downloadsDir = path.join(os.homedir(), 'Downloads', 'MediaPullDownloads');
-  if (!fs.existsSync(downloadsDir)) {
-    fs.mkdirSync(downloadsDir, { recursive: true });
-  }
-
+  const downloadsDir = ensureDownloadsDir();
   const outputTemplate = path.join(downloadsDir, '%(title)s.%(ext)s');
   const ytDlpPath = binariesManager.getYtDlpPath();
   const ffmpegPath = binariesManager.getFfmpegPath();
@@ -904,15 +974,508 @@ function startTikTokTranscode(session, inputPath) {
 const RE_PROGRESS = /(\d{1,3}\.\d+)%\s+of\s+~?\s*([\d.]+\s*\S+)\s+at\s+([\d.]+\s*\S+)(?:\s+ETA\s+(\d{2}:\d{2}))?/;
 const RE_PROGRESS_DONE = /100%\s+of\s+~?\s*([\d.]+\s*\S+)/;
 
+/** Progress, phase and log events of one yt-dlp download process. */
+function parseDownloadOutput(session, chunk) {
+  const { sender } = session;
+  session.logAcc += chunk;
+  const lines = chunk.split('\n');
+  for (const line of lines) {
+    const trimmed = line.trim();
+    if (!trimmed) continue;
+
+    const m = trimmed.match(RE_PROGRESS);
+    if (m) {
+      const pct = parseFloat(m[1]);
+      if (pct < session.lastPercent - 2) {
+        session.streamIndex++;
+        sender.send('download-stream', session.streamIndex);
+      }
+      session.lastPercent = pct;
+      sender.send('download-progress', {
+        percent: pct,
+        size: m[2].trim(),
+        speed: m[3].trim(),
+        eta: m[4] ? m[4].trim() : null,
+        stream: session.streamIndex
+      });
+      continue;
+    }
+    if (RE_PROGRESS_DONE.test(trimmed)) {
+      session.lastPercent = 100;
+      sender.send('download-progress', { percent: 100, size: null, speed: null, eta: null, stream: session.streamIndex });
+      continue;
+    }
+    if (
+      /\[VideoConvertor\]/.test(trimmed) ||
+      /\[ffmpeg\]/i.test(trimmed) ||
+      (/frame=\s*\d+/i.test(trimmed) && session.h264OutputMode !== H264_OUTPUT_REMUX)
+    ) {
+      sender.send('download-phase', 'converting');
+    } else if (/\[Merger\]/.test(trimmed)) {
+      sender.send(
+        'download-phase',
+        session.h264OutputMode === H264_OUTPUT_REMUX ? 'merging' : 'converting'
+      );
+    } else if (/\[download\]\s+Destination:/.test(trimmed)) {
+      sender.send('download-phase', 'downloading');
+    } else if (/\[youtube\]|\[twitter\]|\[x\]|\[tiktok\]|\[vm\.tiktok\]|\[instagram\]|\[info\]|\[generic\]/i.test(trimmed)) {
+      sender.send('download-phase', 'analyzing');
+    }
+
+    if (
+      !RE_PROGRESS.test(trimmed) &&
+      !RE_PROGRESS_DONE.test(trimmed) &&
+      trimmed !== session.lastLogLine &&
+      shouldSendLogLine(trimmed)
+    ) {
+      const display = cleanLogLine(trimmed);
+      if (!display) continue;
+      session.lastLogLine = trimmed;
+      sender.send('download-log', display);
+    }
+  }
+}
+
+const INSTAGRAM_PROBE_TIMEOUT_MS = 90000;
+
+// Temp dirs holding the cookie jar copy and the probed info JSON. Both can
+// carry the session cookie, so every dir is tracked until it is really gone.
+const instagramWorkspaces = new Set();
+
+function ensureInstagramWorkspace(state) {
+  if (!state.workspace) {
+    state.workspace = createInstagramWorkspace();
+    instagramWorkspaces.add(state.workspace);
+  }
+  return state.workspace;
+}
+
+function releaseInstagramWorkspace(state) {
+  if (!state?.workspace) return;
+  if (disposeInstagramWorkspace(state.workspace)) instagramWorkspaces.delete(state.workspace);
+  state.workspace = null;
+  state.cookieJar = null;
+  state.infoJsonPath = null;
+}
+
+function sweepInstagramWorkspaces(options) {
+  for (const workspace of instagramWorkspaces) {
+    if (disposeInstagramWorkspace(workspace, options)) instagramWorkspaces.delete(workspace);
+  }
+}
+
+/** Remove the downloaded source and its yt-dlp fragments (*.ig-src.*). */
+function cleanupInstagramRawFiles(session) {
+  const candidates = [session.instagram?.rawPath];
+  for (const m of session.logAcc.matchAll(/\[download\]\s+Destination:\s*(.+)/g)) {
+    candidates.push(m[1].trim());
+  }
+  const merger = session.logAcc.match(/\[Merger\] Merging formats into "(.+?)"/);
+  if (merger) candidates.push(merger[1].trim());
+
+  const seen = new Set();
+  for (const candidate of candidates) {
+    const raw = candidate ? instagramRawPrefix(path.normalize(candidate)) : null;
+    if (!raw) continue;
+    const key = path.join(raw.dir, raw.prefix);
+    if (seen.has(key) || !fs.existsSync(raw.dir)) continue;
+    seen.add(key);
+    for (const name of fs.readdirSync(raw.dir)) {
+      if (name.startsWith(raw.prefix)) safeUnlink(path.join(raw.dir, name));
+    }
+  }
+}
+
+function discardInstagramSession(session) {
+  if (!session?.instagram) return;
+  releaseInstagramWorkspace(session.instagram);
+  cleanupInstagramRawFiles(session);
+}
+
+function resolveInstagramDownloadPath(log) {
+  const resolved = resolveFinalOutputPath(log);
+  if (resolved) return resolved;
+  const existing = log.match(/\[download\]\s+(.+?) has already been downloaded/);
+  return existing ? path.normalize(existing[1].trim()) : null;
+}
+
+function extractInstagramSavedLabel(log) {
+  const audio = log.match(/\[ExtractAudio\] Destination:\s*(.+)/);
+  if (audio) return path.basename(audio[1].trim());
+  return extractSavedLabel(log);
+}
+
+function createInstagramSession(sender, url, format, state, proc) {
+  const session = {
+    proc,
+    sender,
+    url,
+    format,
+    encoder: SOFTWARE_H264_ENCODER,
+    h264Plan: null,
+    // yt-dlp only merges here; the recode runs in startInstagramTranscode.
+    h264OutputMode: H264_OUTPUT_REMUX,
+    paused: false,
+    pausing: false,
+    cancelled: false,
+    retriedAfterUpdate: false,
+    retriedH264Software: false,
+    retriedTikTokUserAgent: false,
+    tiktokDeviceId: null,
+    clientChainIndex: 0,
+    instagram: state,
+    logAcc: '',
+    lastLogLine: '',
+    lastPercent: -1,
+    streamIndex: 0
+  };
+  activeDownload = session;
+  return session;
+}
+
+/** Pause, stop and replacement by a newer download. True when the stage must not go on. */
+function settleInstagramInterrupt(session) {
+  if (activeDownload !== session) {
+    cleanupPartFiles(session.logAcc);
+    discardInstagramSession(session);
+    return true;
+  }
+  if (session.pausing) {
+    session.pausing = false;
+    session.paused = true;
+    session.proc = null;
+    // The jar copy does not sit in temp while paused; resume writes a new one.
+    releaseInstagramWorkspace(session.instagram);
+    session.sender.send('download-paused');
+    return true;
+  }
+  if (session.cancelled) {
+    activeDownload = null;
+    cleanupPartFiles(session.logAcc);
+    discardInstagramSession(session);
+    session.sender.send('download-cancelled');
+    return true;
+  }
+  return false;
+}
+
+function failInstagramDownload(session, code) {
+  const { sender, url, format, instagram: state } = session;
+  session.proc = null;
+  releaseInstagramWorkspace(state);
+
+  // Cookies only after a login wall. A photo-only post is not a login wall.
+  if (!state.useCookies && isInstagramLoginWall(code) && instagramCookiesFile) {
+    const cookies = inspectInstagramCookiesFile(instagramCookiesFile);
+    if (cookies.ok) {
+      sender.send('download-log', 'Instagram giriş duvarı algılandı. cookies.txt oturumu ile yeniden deneniyor.');
+      sender.send('download-phase', 'analyzing');
+      spawnDownload(sender, url, format, { instagramResume: { useCookies: true } });
+      return;
+    }
+    sender.send('download-log', `Instagram çerez dosyası kullanılamadı: ${cookies.error}`);
+  }
+
+  activeDownload = null;
+  cleanupPartFiles(session.logAcc);
+  cleanupInstagramRawFiles(session);
+  sender.send(
+    'download-error',
+    instagramErrorMessage(code, { withCookies: state.useCookies }) ||
+      userFacingError(session.logAcc, url) ||
+      'Instagram videosu indirilemedi.'
+  );
+}
+
+function startInstagramTranscode(session, inputPath) {
+  const plan = buildInstagramTranscodePlan(session.format);
+  if (!plan || !inputPath || !fs.existsSync(inputPath)) {
+    finishDownload(session, extractInstagramSavedLabel(session.logAcc));
+    return;
+  }
+
+  // Kept for resume: a paused encode restarts from the source, not from Instagram.
+  session.instagram.rawPath = inputPath;
+  const finalPath = resolveInstagramFinalPath(inputPath, plan.container);
+  const parsed = path.parse(finalPath);
+  const tempPath = path.join(parsed.dir, `${parsed.name}.nle-tmp.${plan.container}`);
+  const ffmpegPath = binariesManager.getFfmpegPath();
+  const args = ['-y', '-i', inputPath, ...plan.ffmpegArgs, tempPath];
+  const ff = spawn(ffmpegPath, args, { windowsHide: true });
+  session.proc = ff;
+  session.sender.send('download-phase', 'converting');
+  session.sender.send('download-log', plan.container === 'mov'
+    ? 'Instagram kaynağı Apple ProRes 422 HQ olarak kodlanıyor.'
+    : 'Instagram kaynağı Premiere / After Effects için H.264 kodlanıyor.');
+
+  let errTail = '';
+  ff.stderr.on('data', (data) => {
+    const text = data.toString('utf-8');
+    errTail = `${errTail}${text}`.slice(-2000);
+    if (/frame=\s*\d+/i.test(text)) session.sender.send('download-phase', 'converting');
+  });
+
+  ff.on('error', (err) => {
+    if (activeDownload !== session || session.pausing || session.cancelled) return;
+    activeDownload = null;
+    cleanupInstagramRawFiles(session);
+    session.sender.send('download-error', err.message);
+  });
+
+  ff.on('close', (code) => {
+    if (activeDownload !== session) {
+      safeUnlink(tempPath);
+      cleanupInstagramRawFiles(session);
+      return;
+    }
+    if (session.pausing) {
+      session.pausing = false;
+      session.paused = true;
+      session.proc = null;
+      safeUnlink(tempPath);
+      session.sender.send('download-paused');
+      return;
+    }
+    if (session.cancelled) {
+      safeUnlink(tempPath);
+      activeDownload = null;
+      cleanupPartFiles(session.logAcc);
+      cleanupInstagramRawFiles(session);
+      session.sender.send('download-cancelled');
+      return;
+    }
+    if (code !== 0 || !fs.existsSync(tempPath)) {
+      safeUnlink(tempPath);
+      activeDownload = null;
+      cleanupInstagramRawFiles(session);
+      const detail = errTail.trim().split('\n').filter(Boolean).pop();
+      session.sender.send('download-error', detail
+        ? `Instagram videosu yeniden kodlanamadı: ${detail.slice(0, 220)}`
+        : 'Instagram videosu H.264 veya ProRes olarak kodlanamadı.');
+      return;
+    }
+
+    try {
+      if (fs.existsSync(finalPath)) safeUnlink(finalPath);
+      fs.renameSync(tempPath, finalPath);
+    } catch (err) {
+      safeUnlink(tempPath);
+      activeDownload = null;
+      cleanupInstagramRawFiles(session);
+      session.sender.send('download-error', err.message || 'Kodlanan dosya yerine konamadı.');
+      return;
+    }
+
+    cleanupInstagramRawFiles(session);
+    finishDownload(session, path.basename(finalPath));
+  });
+}
+
+function startInstagramDownload(sender, url, format, state) {
+  const ytDlpPath = binariesManager.getYtDlpPath();
+  const outputTemplate = path.join(ensureDownloadsDir(), buildInstagramOutputTemplate(format));
+  const args = buildYtDlpArgs(binariesManager.getFfmpegPath(), outputTemplate);
+  args.push(...buildInstagramDownloadArgs(format, {
+    cookieJar: state.cookieJar,
+    playlistIndex: state.playlistIndex,
+    infoJsonPath: state.infoJsonPath
+  }));
+  // --load-info-json replays the probed entry; a URL would request the post again.
+  if (!state.infoJsonPath) args.push(url);
+  console.log('YT-DLP:', ytDlpPath, args.join(' '));
+
+  const proc = spawn(ytDlpPath, args, {
+    windowsHide: true,
+    env: { ...process.env, ELECTRON_RUN_AS_NODE: '1' }
+  });
+  const session = createInstagramSession(sender, url, format, state, proc);
+
+  const plan = buildInstagramTranscodePlan(format);
+  if (plan) {
+    sender.send('download-log', plan.container === 'mov'
+      ? 'Instagram: en iyi video + ses akışı seçildi. Çıktı Apple ProRes 422 HQ olarak yeniden kodlanacak.'
+      : 'Instagram: en iyi video + ses akışı seçildi. Çıktı kurgu için H.264 yeniden kodlanacak.');
+  }
+
+  proc.stdout.on('data', (data) => { parseDownloadOutput(session, data.toString('utf-8')); });
+
+  proc.stderr.on('data', (data) => {
+    const text = data.toString('utf-8');
+    console.error('yt-dlp stderr:', text);
+    parseDownloadOutput(session, text);
+  });
+
+  proc.on('error', (err) => {
+    if (activeDownload !== session) return;
+    if (session.pausing || session.cancelled) return;
+    activeDownload = null;
+    releaseInstagramWorkspace(state);
+    sender.send('download-error', err.message);
+  });
+
+  proc.on('close', (code) => {
+    if (settleInstagramInterrupt(session)) return;
+
+    if (code === 0) {
+      releaseInstagramWorkspace(state);
+      const downloaded = resolveInstagramDownloadPath(session.logAcc);
+      if (plan && downloaded) {
+        startInstagramTranscode(session, downloaded);
+      } else {
+        finishDownload(session, extractInstagramSavedLabel(session.logAcc));
+      }
+      return;
+    }
+
+    if (state.infoJsonPath && !state.retriedByUrl) {
+      state.retriedByUrl = true;
+      state.infoJsonPath = null;
+      session.proc = null;
+      sender.send('download-log', 'Instagram: kayıtlı akış bilgisi kullanılamadı, bağlantıdan yeniden deneniyor.');
+      sender.send('download-phase', 'analyzing');
+      startInstagramDownload(sender, url, format, state);
+      return;
+    }
+
+    failInstagramDownload(session, classifyInstagramFailure(session.logAcc, { withCookies: state.useCookies }));
+  });
+
+  return session;
+}
+
+function startInstagramProbe(sender, url, format, state) {
+  const ytDlpPath = binariesManager.getYtDlpPath();
+  const args = buildInstagramProbeArgs(url, { cookieJar: state.cookieJar });
+  console.log('YT-DLP:', ytDlpPath, args.join(' '));
+
+  const proc = spawn(ytDlpPath, args, {
+    windowsHide: true,
+    env: { ...process.env, ELECTRON_RUN_AS_NODE: '1' }
+  });
+  const session = createInstagramSession(sender, url, format, state, proc);
+
+  sender.send('download-phase', 'analyzing');
+  sender.send('download-log', state.useCookies
+    ? 'Instagram: gönderi cookies.txt oturumu ile analiz ediliyor.'
+    : 'Instagram: gönderi çerezsiz analiz ediliyor.');
+
+  const stdoutChunks = [];
+  let stderrText = '';
+  let timedOut = false;
+  const timer = setTimeout(() => {
+    timedOut = true;
+    killProcessTree(proc);
+  }, INSTAGRAM_PROBE_TIMEOUT_MS);
+
+  proc.stdout.on('data', (data) => { stdoutChunks.push(data); });
+
+  proc.stderr.on('data', (data) => {
+    const text = data.toString('utf-8');
+    console.error('yt-dlp stderr:', text);
+    stderrText += text;
+  });
+
+  proc.on('error', (err) => {
+    clearTimeout(timer);
+    if (activeDownload !== session) return;
+    if (session.pausing || session.cancelled) return;
+    activeDownload = null;
+    releaseInstagramWorkspace(state);
+    sender.send('download-error', err.message);
+  });
+
+  proc.on('close', (code) => {
+    clearTimeout(timer);
+    if (settleInstagramInterrupt(session)) return;
+
+    session.logAcc = stderrText;
+    if (timedOut) {
+      failInstagramDownload(session, 'TIMEOUT');
+      return;
+    }
+    const probe = readInstagramProbe(Buffer.concat(stdoutChunks).toString('utf-8'), stderrText, {
+      exitCode: code,
+      withCookies: state.useCookies
+    });
+    if (!probe.ok) {
+      failInstagramDownload(session, probe.code);
+      return;
+    }
+
+    state.probed = true;
+    state.playlistIndex = probe.playlistIndex;
+    try {
+      const infoJsonPath = path.join(ensureInstagramWorkspace(state), 'entry.info.json');
+      fs.writeFileSync(infoJsonPath, probe.infoJson, { mode: 0o600 });
+      state.infoJsonPath = infoJsonPath;
+    } catch (err) {
+      console.warn('Instagram akış bilgisi yazılamadı:', err.message);
+      state.infoJsonPath = null;
+    }
+    if (probe.total > 1) {
+      sender.send('download-log', `Instagram karuseli: ${probe.total} öğe var, ilk video (${probe.playlistIndex}. öğe) indirilecek.`);
+    }
+
+    session.proc = null;
+    startInstagramDownload(sender, url, format, state);
+  });
+
+  return session;
+}
+
+/**
+ * Probe, download, then transcode. `resume` carries what a paused session
+ * already settled, so a resumed download does not start over from the probe.
+ */
+function spawnInstagramDownload(sender, url, format, resume = {}) {
+  const state = {
+    useCookies: !!resume.useCookies,
+    probed: !!resume.probed,
+    playlistIndex: resume.playlistIndex || null,
+    rawPath: resume.rawPath || null,
+    retriedByUrl: false,
+    workspace: null,
+    cookieJar: null,
+    infoJsonPath: null
+  };
+  sweepInstagramWorkspaces();
+
+  if (state.rawPath && fs.existsSync(state.rawPath) && buildInstagramTranscodePlan(format)) {
+    const session = createInstagramSession(sender, url, format, state, null);
+    startInstagramTranscode(session, state.rawPath);
+    return session;
+  }
+  state.rawPath = null;
+
+  if (state.useCookies) {
+    const cookies = inspectInstagramCookiesFile(instagramCookiesFile);
+    if (!cookies.ok) {
+      activeDownload = null;
+      sender.send('download-error', `Instagram çerez dosyası kullanılamadı: ${cookies.error}`);
+      return null;
+    }
+    state.cookieJar = writeInstagramCookieJar(ensureInstagramWorkspace(state), cookies.lines);
+  }
+
+  return state.probed
+    ? startInstagramDownload(sender, url, format, state)
+    : startInstagramProbe(sender, url, format, state);
+}
+
 async function spawnDownload(sender, url, format, {
   retriedAfterUpdate = false,
   clientChainIndex = 0,
   retriedH264Software = false,
   h264PlanCached = null,
   retriedTikTokUserAgent = false,
-  tiktokDeviceId = null
+  tiktokDeviceId = null,
+  instagramResume = null
 } = {}) {
   try {
+    if (isInstagramUrl(url)) {
+      return spawnInstagramDownload(sender, url, format, instagramResume || {});
+    }
+
     const tiktok = isTikTokUrl(url);
     const youtube = isYoutubeUrl(url);
     if (youtube) {
@@ -977,63 +1540,7 @@ async function spawnDownload(sender, url, format, {
   activeDownload = session;
 
   function parseAndSend(chunk) {
-    session.logAcc += chunk;
-    const lines = chunk.split('\n');
-    for (const line of lines) {
-      const trimmed = line.trim();
-      if (!trimmed) continue;
-
-      const m = trimmed.match(RE_PROGRESS);
-      if (m) {
-        const pct = parseFloat(m[1]);
-        if (pct < session.lastPercent - 2) {
-          session.streamIndex++;
-          sender.send('download-stream', session.streamIndex);
-        }
-        session.lastPercent = pct;
-        sender.send('download-progress', {
-          percent: pct,
-          size: m[2].trim(),
-          speed: m[3].trim(),
-          eta: m[4] ? m[4].trim() : null,
-          stream: session.streamIndex
-        });
-        continue;
-      }
-      if (RE_PROGRESS_DONE.test(trimmed)) {
-        session.lastPercent = 100;
-        sender.send('download-progress', { percent: 100, size: null, speed: null, eta: null, stream: session.streamIndex });
-        continue;
-      }
-      if (
-        /\[VideoConvertor\]/.test(trimmed) ||
-        /\[ffmpeg\]/i.test(trimmed) ||
-        (/frame=\s*\d+/i.test(trimmed) && session.h264OutputMode !== H264_OUTPUT_REMUX)
-      ) {
-        sender.send('download-phase', 'converting');
-      } else if (/\[Merger\]/.test(trimmed)) {
-        sender.send(
-          'download-phase',
-          session.h264OutputMode === H264_OUTPUT_REMUX ? 'merging' : 'converting'
-        );
-      } else if (/\[download\]\s+Destination:/.test(trimmed)) {
-        sender.send('download-phase', 'downloading');
-      } else if (/\[youtube\]|\[twitter\]|\[x\]|\[tiktok\]|\[vm\.tiktok\]|\[info\]|\[generic\]/i.test(trimmed)) {
-        sender.send('download-phase', 'analyzing');
-      }
-
-      if (
-        !RE_PROGRESS.test(trimmed) &&
-        !RE_PROGRESS_DONE.test(trimmed) &&
-        trimmed !== session.lastLogLine &&
-        shouldSendLogLine(trimmed)
-      ) {
-        const display = cleanLogLine(trimmed);
-        if (!display) continue;
-        session.lastLogLine = trimmed;
-        sender.send('download-log', display);
-      }
-    }
+    parseDownloadOutput(session, chunk);
   }
 
   sender.send('download-phase', 'analyzing');
@@ -1289,6 +1796,15 @@ if (!hasInstanceLock) {
   });
 }
 
+// The cookie jar copy must not outlive the app: stop the yt-dlp that holds it,
+// then remove every Instagram temp dir.
+app.on('will-quit', () => {
+  if (activeDownload?.instagram?.workspace && activeDownload.proc) {
+    killProcessTree(activeDownload.proc);
+  }
+  sweepInstagramWorkspaces({ patient: true });
+});
+
 app.whenReady().then(async () => {
   if (!hasInstanceLock) return;
   if (process.platform === 'win32') {
@@ -1306,6 +1822,8 @@ app.whenReady().then(async () => {
   if (updateResult === 'installing') return;
 
   loadLicenseState();
+  loadSettings();
+  purgeStaleInstagramWorkspaces();
   
   // SECURITY: Verify existing license on app startup
   if (isProUser && licenseToken) {
@@ -1331,6 +1849,45 @@ app.whenReady().then(async () => {
   ipcMain.handle('app:version', () => app.getVersion());
   ipcMain.handle('license:check', () => getLicenseSnapshot());
   ipcMain.handle('clipboard:read', () => readClipboardText());
+
+  ipcMain.handle('instagram-cookies:status', () => getInstagramCookiesSnapshot());
+
+  // SECURITY: The path comes from the native dialog only, never from the renderer.
+  ipcMain.handle('instagram-cookies:choose', async () => {
+    const result = await dialog.showOpenDialog(mainWindow, {
+      title: 'Instagram Çerez Dosyası (cookies.txt)',
+      properties: ['openFile'],
+      filters: [
+        { name: 'Netscape cookies.txt', extensions: ['txt'] },
+        { name: 'Tüm dosyalar', extensions: ['*'] }
+      ]
+    });
+    if (result.canceled || !result.filePaths.length) {
+      return { ...getInstagramCookiesSnapshot(), ok: false, cancelled: true };
+    }
+    const chosen = result.filePaths[0];
+    const cookies = inspectInstagramCookiesFile(chosen);
+    if (!cookies.ok) {
+      return { ...getInstagramCookiesSnapshot(), ok: false, error: cookies.error };
+    }
+    try {
+      instagramCookiesFile = chosen;
+      saveSettings();
+    } catch (err) {
+      return { ...getInstagramCookiesSnapshot(), ok: false, error: err.message || 'Ayar kaydedilemedi.' };
+    }
+    return { ...getInstagramCookiesSnapshot(), ok: true };
+  });
+
+  ipcMain.handle('instagram-cookies:clear', () => {
+    instagramCookiesFile = '';
+    try {
+      saveSettings();
+    } catch (err) {
+      return { ...getInstagramCookiesSnapshot(), ok: false, error: err.message || 'Ayar kaydedilemedi.' };
+    }
+    return { ...getInstagramCookiesSnapshot(), ok: true };
+  });
 
   ipcMain.handle('license:activate', async (_event, key) => {
     const licenseKey = String(key || '').trim();
@@ -1384,7 +1941,8 @@ app.whenReady().then(async () => {
       retriedAfterUpdate,
       clientChainIndex,
       retriedH264Software,
-      h264Plan
+      h264Plan,
+      instagram
     } = activeDownload;
     activeDownload.paused = false;
     sender.send('download-resumed');
@@ -1394,7 +1952,8 @@ app.whenReady().then(async () => {
       retriedAfterUpdate,
       clientChainIndex,
       retriedH264Software,
-      h264PlanCached: h264Plan
+      h264PlanCached: h264Plan,
+      instagramResume: instagram
     });
   });
 
@@ -1407,6 +1966,7 @@ app.whenReady().then(async () => {
       return;
     }
     cleanupPartFiles(logAcc);
+    discardInstagramSession(activeDownload);
     activeDownload = null;
     sender.send('download-cancelled');
   });
@@ -1436,11 +1996,14 @@ app.whenReady().then(async () => {
   });
 
   ipcMain.on('start-ytdlp', async (event, url, format) => {
-    const trimmedUrl = typeof url === 'string' ? url.trim() : '';
-    if (!trimmedUrl || !isSupportedUrl(trimmedUrl)) {
-      event.sender.send('download-error', 'Geçerli bir YouTube, X / Twitter veya TikTok bağlantısı gir.');
+    const rawUrl = typeof url === 'string' ? url.trim() : '';
+    if (!rawUrl || !isSupportedUrl(rawUrl)) {
+      event.sender.send('download-error', unsupportedUrlMessage(rawUrl));
       return;
     }
+    // Instagram share links carry tracking parameters (?igsh=, ?dmpr=); only
+    // the canonical post URL is passed on.
+    const trimmedUrl = normalizeInstagramUrl(rawUrl) || rawUrl;
 
     // SECURITY: Server-side license verification for Pro formats
     if (PRO_FORMATS.has(format)) {
@@ -1464,6 +2027,7 @@ app.whenReady().then(async () => {
     if (activeDownload) {
       activeDownload.cancelled = true;
       if (activeDownload.proc) killProcessTree(activeDownload.proc);
+      else discardInstagramSession(activeDownload);
     }
     activeDownload = null;
 

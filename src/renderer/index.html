@@ -89,7 +89,7 @@
       <!-- Top Action Bar -->
       <section class="action-bar">
         <div class="action-bar-url">
-          <input type="url" id="mediaUrl" placeholder="YouTube, X / Twitter veya TikTok bağlantısını yapıştır..." autocomplete="off" spellcheck="false">
+          <input type="url" id="mediaUrl" placeholder="YouTube, X / Twitter, TikTok veya Instagram bağlantısını yapıştır..." autocomplete="off" spellcheck="false">
           <button type="button" class="btn btn-ghost" id="btnPaste">Yapıştır</button>
         </div>
         
@@ -256,6 +256,19 @@
           </div>
         </div>
         
+        <div class="settings-group">
+          <h3 class="settings-heading">Instagram</h3>
+          <div class="settings-item">
+            <label>Instagram Çerez Dosyası (cookies.txt)</label>
+            <div class="settings-value settings-actions">
+              <code id="igCookiesFile">Seçilmedi</code>
+              <button type="button" class="btn btn-ghost btn-sm" id="btnIgCookiesChoose">Dosya Seç</button>
+              <button type="button" class="btn btn-ghost btn-sm" id="btnIgCookiesClear" hidden>Temizle</button>
+            </div>
+          </div>
+          <p class="settings-note" id="igCookiesNote">İsteğe bağlı. Herkese açık gönderiler çerezsiz iner; dosya yalnızca Instagram giriş istediğinde kullanılır.</p>
+        </div>
+
         <div class="settings-group">
           <h3 class="settings-heading">Hakkında</h3>
           <div class="settings-item">
